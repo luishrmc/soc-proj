@@ -1,3 +1,4 @@
+# Exporta o esquematico implementado do projeto Vivado para PDF e SVG em docs/diagrams/
 open_project cora7z/app/hw/vivado/soc-final.xpr
 open_run impl_1
 file mkdir docs/diagrams

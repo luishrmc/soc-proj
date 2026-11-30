@@ -1,12 +1,12 @@
 /**
  * @file aes_ctr.c
- * @brief AES-128 Counter Mode (AES-CTR) reference implementation.
+ * @brief Implementacao de referencia do AES-128 em modo contador (AES-CTR).
  */
 
 #include "aes_ctr.h"
 #include <string.h>
 
-/* Forward S-Box */
+/* S-Box direta conforme FIPS-197 */
 static const uint8_t s_sbox[256] = {
     0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
     0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
@@ -26,12 +26,13 @@ static const uint8_t s_sbox[256] = {
     0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16
 };
 
-/* Round Constants (Rcon) */
+/* Constantes de rodada (Rcon) da expansao de chave */
 static const uint32_t s_rcon[10] = {
     0x01000000U, 0x02000000U, 0x04000000U, 0x08000000U, 0x10000000U,
     0x20000000U, 0x40000000U, 0x80000000U, 0x1B000000U, 0x36000000U
 };
 
+/** @brief Aplica a S-Box em cada um dos 4 bytes de uma palavra de 32 bits. */
 static inline uint32_t sub_word(uint32_t w) {
     return ((uint32_t)s_sbox[(w >> 24) & 0xFFU] << 24) |
            ((uint32_t)s_sbox[(w >> 16) & 0xFFU] << 16) |
@@ -39,14 +40,17 @@ static inline uint32_t sub_word(uint32_t w) {
            ((uint32_t)s_sbox[w & 0xFFU]);
 }
 
+/** @brief Rotaciona uma palavra de 32 bits 8 bits para a esquerda. */
 static inline uint32_t rot_word(uint32_t w) {
     return (w << 8) | (w >> 24);
 }
 
+/** @brief Multiplicacao por x no corpo de Galois GF(2^8) com polinomio 0x1B. */
 static inline uint8_t xtime(uint8_t x) {
     return (uint8_t)((x << 1) ^ (((x >> 7) & 1U) * 0x1BU));
 }
 
+/** @brief Expande a chave AES-128 de 16 bytes em 44 palavras de 32 bits (11 subchaves). */
 static void aes128_key_expansion(const uint8_t key[16], uint32_t w[44]) {
     for (uint32_t i = 0; i < 4; i++) {
         w[i] = ((uint32_t)key[4 * i] << 24) |
@@ -64,17 +68,18 @@ static void aes128_key_expansion(const uint8_t key[16], uint32_t w[44]) {
     }
 }
 
+/** @brief Cifra um bloco de 16 bytes (bloco contador) usando as 11 subchaves expandidas. */
 static void aes128_encrypt_block(const uint32_t w[44], const uint8_t in[16], uint8_t out[16]) {
     uint8_t state[4][4];
 
-    /* Load state matrix (column-major order) */
+    /* Carrega a matriz de estado em ordem column-major */
     for (int r = 0; r < 4; r++) {
         for (int c = 0; c < 4; c++) {
             state[r][c] = in[r + 4 * c];
         }
     }
 
-    /* Initial AddRoundKey (Round 0) */
+    /* AddRoundKey inicial (Rodada 0) */
     for (int c = 0; c < 4; c++) {
         uint32_t key_word = w[c];
         state[0][c] ^= (uint8_t)((key_word >> 24) & 0xFFU);
@@ -83,7 +88,7 @@ static void aes128_encrypt_block(const uint32_t w[44], const uint8_t in[16], uin
         state[3][c] ^= (uint8_t)(key_word & 0xFFU);
     }
 
-    /* Rounds 1 to 9 */
+    /* Rodadas 1 a 9 */
     for (uint32_t round = 1; round < 10; round++) {
         /* SubBytes */
         for (int r = 0; r < 4; r++) {
@@ -94,14 +99,14 @@ static void aes128_encrypt_block(const uint32_t w[44], const uint8_t in[16], uin
 
         /* ShiftRows */
         uint8_t t;
-        /* Row 1: rotate left by 1 */
+        /* Linha 1: rotaciona 1 byte a esquerda */
         t = state[1][0];
         state[1][0] = state[1][1]; state[1][1] = state[1][2];
         state[1][2] = state[1][3]; state[1][3] = t;
-        /* Row 2: rotate left by 2 */
+        /* Linha 2: rotaciona 2 bytes a esquerda */
         t = state[2][0]; state[2][0] = state[2][2]; state[2][2] = t;
         t = state[2][1]; state[2][1] = state[2][3]; state[2][3] = t;
-        /* Row 3: rotate left by 3 */
+        /* Linha 3: rotaciona 3 bytes a esquerda */
         t = state[3][3];
         state[3][3] = state[3][2]; state[3][2] = state[3][1];
         state[3][1] = state[3][0]; state[3][0] = t;
@@ -125,7 +130,7 @@ static void aes128_encrypt_block(const uint32_t w[44], const uint8_t in[16], uin
         }
     }
 
-    /* Round 10 (Final Round: SubBytes, ShiftRows, AddRoundKey - No MixColumns) */
+    /* Rodada 10 (rodada final: SubBytes, ShiftRows, AddRoundKey sem MixColumns) */
     for (int r = 0; r < 4; r++) {
         for (int c = 0; c < 4; c++) {
             state[r][c] = s_sbox[state[r][c]];
@@ -152,7 +157,7 @@ static void aes128_encrypt_block(const uint32_t w[44], const uint8_t in[16], uin
         state[3][c] ^= (uint8_t)(key_word & 0xFFU);
     }
 
-    /* Write out */
+    /* Grava o bloco cifrado de saida */
     for (int r = 0; r < 4; r++) {
         for (int c = 0; c < 4; c++) {
             out[r + 4 * c] = state[r][c];
@@ -160,8 +165,9 @@ static void aes128_encrypt_block(const uint32_t w[44], const uint8_t in[16], uin
     }
 }
 
+/** @brief Incrementa o contador Big-Endian de 128 bits conforme NIST SP 800-38A Secao B.2. */
 static void increment_counter(uint8_t counter[16]) {
-    /* 128-bit Big-Endian counter increment per NIST SP 800-38A Section B.2 */
+    /* Incremento Big-Endian em 128 bits */
     for (int i = 15; i >= 0; i--) {
         counter[i]++;
         if (counter[i] != 0U) {

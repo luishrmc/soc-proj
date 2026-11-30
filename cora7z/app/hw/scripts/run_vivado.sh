@@ -1,19 +1,18 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# run_vivado.sh: Standardized Vivado batch runner with context-based log organization
+# run_vivado.sh: Executor padronizado do Vivado em modo batch com logs por tarefa
 #
-# Usage:
-#   bash cora7z/app/hw/scripts/run_vivado.sh <path_to_tcl_script> [context_or_task_id]
+# Uso:
+#   bash cora7z/app/hw/scripts/run_vivado.sh <caminho_script_tcl> [contexto_ou_task_id]
 #
-# Examples:
+# Exemplos:
 #   bash cora7z/app/hw/scripts/run_vivado.sh cora7z/app/hw/scripts/configure_block_design.tcl task_2.1
-#   bash cora7z/app/hw/scripts/run_vivado.sh cora7z/app/hw/scripts/add_rle_to_bd.tcl task_2.2
-#   bash cora7z/app/hw/scripts/run_vivado.sh cora7z/app/hw/scripts/add_lz4_to_bd.tcl task_2.3
+#   bash cora7z/app/hw/scripts/run_vivado.sh cora7z/app/hw/scripts/build_bitstream.tcl bitstream
 #
-# Outputs:
-#   All execution logs, journals, and reports are saved in:
-#     out/vivado/<context_or_task_id>/vivado.log
-#     out/vivado/<context_or_task_id>/vivado.jou
+# Saidas:
+#   Logs, journals e relatorios sao gravados em:
+#     out/vivado/<contexto_ou_task_id>/vivado.log
+#     out/vivado/<contexto_ou_task_id>/vivado.jou
 # ==============================================================================
 
 set -euo pipefail
@@ -39,7 +38,7 @@ if [ ! -f "${TCL_SCRIPT}" ]; then
     exit 1
 fi
 
-# Convert TCL_SCRIPT to absolute path
+# Converte TCL_SCRIPT para caminho absoluto antes de invocar o Vivado
 TCL_SCRIPT="$(cd "$(dirname "${TCL_SCRIPT}")" && pwd)/$(basename "${TCL_SCRIPT}")"
 
 OUT_DIR="${REPO_ROOT}/out/vivado/${CONTEXT}"
@@ -55,7 +54,7 @@ echo "[VIVADO RUNNER] Log File:              ${LOG_FILE}"
 echo "[VIVADO RUNNER] Journal File:          ${JOURNAL_FILE}"
 echo "================================================================================"
 
-# Execute Vivado non-interactively
+# Executa o Vivado de forma nao interativa repassando OUT_DIR como argumento Tcl
 set +e
 vivado -mode batch -notrace \
     -log "${LOG_FILE}" \

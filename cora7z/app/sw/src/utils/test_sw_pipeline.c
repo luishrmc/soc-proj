@@ -1,6 +1,6 @@
 /**
  * @file test_sw_pipeline.c
- * @brief Comprehensive Unit Test Suite & Static Assertions Implementation.
+ * @brief Implementacao da suite de testes unitarios e varredura de benchmark PS/PL.
  */
 
 #include "utils/test_sw_pipeline.h"
@@ -18,6 +18,7 @@
 #define LOG_PRINT printf
 #endif
 
+/** @brief Teste 1/5: valida os 4 blocos oficiais NIST SP 800-38A do AES-128-CTR. */
 static int test_aes_nist_vectors(void) {
     LOG_PRINT("[TEST 1/5] AES-128-CTR NIST SP 800-38A 4-Block Vector Verification... ");
     int rc = aes_128_ctr_self_test();
@@ -30,6 +31,7 @@ static int test_aes_nist_vectors(void) {
     }
 }
 
+/** @brief Teste 2/5: valida ida e volta LZSS sobre padrao sintetico repetitivo de 512 B. */
 static int test_lzss_roundtrip_fidelity(void) {
     LOG_PRINT("[TEST 2/5] LZSS Compression/Decompression Roundtrip Fidelity... ");
     static uint8_t raw[512];
@@ -37,7 +39,7 @@ static int test_lzss_roundtrip_fidelity(void) {
     static uint8_t decomp[512];
     static lzss_workspace_t ws;
 
-    /* Generate synthetic telemetry pattern with repetitive structure */
+    /* Gera padrao sintetico de telemetria com estrutura repetitiva */
     for (size_t i = 0; i < 512; i++) {
         raw[i] = (uint8_t)((i % 32) ^ (i / 64));
     }
@@ -67,6 +69,7 @@ static int test_lzss_roundtrip_fidelity(void) {
     return 0;
 }
 
+/** @brief Teste 3/5: valida comprimentos de borda de 0 B a 1024 B no compressor LZSS. */
 static int test_buffer_boundary_stress(void) {
     LOG_PRINT("[TEST 3/5] Buffer Boundary & Edge Length Stress Testing... ");
     static const size_t test_lengths[] = { 0, 1, 3, 7, 15, 16, 17, 63, 64, 65, 127, 255, 256, 512, 1024 };
@@ -107,6 +110,7 @@ static int test_buffer_boundary_stress(void) {
     return 0;
 }
 
+/** @brief Teste 4/5: valida loopback completo em 1024 B com quadro Quiescent. */
 static int test_pipeline_loopback(void) {
     LOG_PRINT("[TEST 4/5] End-to-End 1024 B Pipeline Loopback (Quiescent Telemetry)... ");
     pipeline_init();
@@ -154,6 +158,7 @@ static int test_pipeline_loopback(void) {
     return 0;
 }
 
+/** @brief Teste 5/5: valida paridade PS/PL nos 4 cenarios para Dynamic e Chaotic (1024 B). */
 static int test_hybrid_hardware_parity(void) {
     LOG_PRINT("[TEST 5/5] Hybrid 4-Scenario Parity (Dynamic + Chaotic 1024 B / Tail Expansion)... ");
     if (!pipeline_is_pl_ready()) {
@@ -162,8 +167,8 @@ static int test_hybrid_hardware_parity(void) {
     }
 
     static const size_t check_indices[2] = {
-        TELEMETRY_FRAMES_PER_PROFILE,       /* Dynamic frame 0 (1024 B) */
-        2U * TELEMETRY_FRAMES_PER_PROFILE   /* Chaotic frame 0 (1024 B -> 1154 B expansion) */
+        TELEMETRY_FRAMES_PER_PROFILE,       /* Quadro 0 Dynamic (1024 B) */
+        2U * TELEMETRY_FRAMES_PER_PROFILE   /* Quadro 0 Chaotic (1024 B -> expansao para 1154 B) */
     };
 
     for (size_t i = 0; i < 2U; i++) {
@@ -214,9 +219,9 @@ int test_sw_pipeline_benchmark_sweep(void) {
     LOG_PRINT("================================================================\r\n");
 
     static const size_t profile_indices[] = {
-        0U,                                  /* Quiescent */
-        TELEMETRY_FRAMES_PER_PROFILE,        /* Dynamic */
-        2U * TELEMETRY_FRAMES_PER_PROFILE    /* Chaotic */
+        0U,                                  /* Perfil Quiescent */
+        TELEMETRY_FRAMES_PER_PROFILE,        /* Perfil Dynamic */
+        2U * TELEMETRY_FRAMES_PER_PROFILE    /* Perfil Chaotic */
     };
     const size_t num_profiles = sizeof(profile_indices) / sizeof(profile_indices[0]);
 

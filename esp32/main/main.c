@@ -1,21 +1,21 @@
 /**
  * @file main.c
- * @brief ESP32 SPI Master Telemetry Injector for Cora Z7-10 SoC Benchmark.
+ * @brief Injetor SPI Master (VSPI Mode 0) de telemetria para o SoC Cora Z7-10.
  *
- * Transmits paced bursts of 1035-byte Telemetry Frames (1024-byte payload = 64
- * packed 16-byte Telemetry Records) from a flash-resident Embedded Dataset across
- * Quiescent, Dynamic, and Chaotic Entropy Profiles over VSPI Mode 0.
+ * Transmite rajadas cadenciadas de quadros de 1035 B (payload de 1024 B = 64
+ * registros empacotados de 16 B) a partir de um dataset em flash nos perfis
+ * Quiescent, Dynamic e Chaotic (ADR-020), validando o ACK (0x81) via CRC-16-CCITT.
  *
- * Bursts are initiated by a falling-edge interrupt on GPIO 32 (Cora Z7 PMOD JA1
- * active-low pulse), with optional non-blocking UART debug commands ('t'/'s')
- * and optional Kconfig auto-trigger fallback.
+ * As rajadas iniciam por interrupcao de borda de descida no GPIO 32 (pulso ativo
+ * em nivel baixo no PMOD JA1 da Cora Z7), com suporte opcional a comandos UART
+ * nao bloqueantes ('t' para disparo manual, 's' para estatisticas) e auto-trigger.
  *
- * Pinout:
- *   - VSPI SCLK: GPIO 18 -> Cora Z7 Header J7 Pin 3 (H15)
- *   - VSPI MOSI: GPIO 23 -> Cora Z7 Header J7 Pin 4 (T12)
- *   - VSPI MISO: GPIO 19 -> Cora Z7 Header J7 Pin 1 (W15)
- *   - VSPI CS0:  GPIO 5  -> Cora Z7 Header J7 Pin 5 (F16)
- *   - TRIGGER:   GPIO 32 <- Cora Z7 PMOD JA1 (Y18, Active-Low pulse, internal pull-up)
+ * Mapeamento de pinos:
+ *   - VSPI SCLK: GPIO 18 -> Header J7 Pino 3 da Cora Z7 (H15)
+ *   - VSPI MOSI: GPIO 23 -> Header J7 Pino 4 da Cora Z7 (T12)
+ *   - VSPI MISO: GPIO 19 -> Header J7 Pino 1 da Cora Z7 (W15)
+ *   - VSPI CS0:  GPIO 5  -> Header J7 Pino 5 da Cora Z7 (F16)
+ *   - TRIGGER:   GPIO 32 <- PMOD JA1 da Cora Z7 (Y18, pulso ativo baixo, pull-up interno)
  */
 
 #include <errno.h>
@@ -38,18 +38,18 @@
 
 static const char *TAG = "ESP32_MASTER";
 
-/* Static Global Frames (zero dynamic allocation after init) */
+/* Quadros estaticos globais (zero alocacao dinamica apos a inicializacao) */
 static TelemetryFrame s_tx_frame;
 static TelemetryFrame s_rx_ack_frame;
 
-/* Transfer Statistics */
+/* Contadores de transferencia e validacao de ACK (0x81) */
 static uint32_t s_bursts_completed = 0;
 static uint32_t s_total_sent = 0;
 static uint32_t s_acks_received = 0;
 static uint32_t s_ack_errors = 0;
 
 /**
- * @brief Print boot configuration, Embedded Dataset summary, and trigger status.
+ * @brief Imprime no console a configuracao de boot, o resumo do dataset e o estado do disparo.
  */
 static void log_boot_summary(void) {
     ESP_LOGI(TAG, "============================================================");
@@ -91,7 +91,7 @@ static void log_boot_summary(void) {
 }
 
 /**
- * @brief Print current Embedded Dataset metadata and runtime transfer counters.
+ * @brief Imprime os metadados do dataset em flash e os contadores atuais de transferencia.
  */
 static void log_status_summary(uint16_t next_seq_id) {
     ESP_LOGI(TAG, "[STATS] Dataset: %u frames (%u/profile, seed=%u) | GPIO %d level=%d isr_triggers=%lu",
@@ -111,7 +111,7 @@ static void log_status_summary(uint16_t next_seq_id) {
 
 #if defined(CONFIG_ESP32_UART_DEBUG_TRIGGER) && CONFIG_ESP32_UART_DEBUG_TRIGGER
 /**
- * @brief Configure STDIN_FILENO for non-blocking reads on UART console.
+ * @brief Configura STDIN_FILENO para leitura nao bloqueante no console UART.
  */
 static void configure_stdin_nonblocking(void) {
     int flags = fcntl(STDIN_FILENO, F_GETFL, 0);
@@ -121,7 +121,7 @@ static void configure_stdin_nonblocking(void) {
 }
 
 /**
- * @brief Poll non-blocking UART stdin for single-character debug commands.
+ * @brief Consulta a entrada UART nao bloqueante por comandos de depuracao ('t' ou 's').
  */
 static void poll_uart_debug_cmd(bool *trigger_burst, bool *print_stats) {
     char ch = 0;
@@ -136,7 +136,7 @@ static void poll_uart_debug_cmd(bool *trigger_burst, bool *print_stats) {
 #endif /* CONFIG_ESP32_UART_DEBUG_TRIGGER */
 
 /**
- * @brief Transmit one full Embedded Dataset burst with monotonic sequence IDs.
+ * @brief Transmite uma rajada completa do dataset em flash com seq_id monotonico e intervalo entre quadros.
  */
 static void transmit_dataset_burst(uint16_t *seq_id, const char *trigger_src) {
     ESP_LOGI(TAG, ">>> Burst #%lu started (source=%s, frames=%u, start_seq=%u)",
@@ -215,6 +215,7 @@ static void transmit_dataset_burst(uint16_t *seq_id, const char *trigger_src) {
              (unsigned long)s_total_sent);
 }
 
+/* Tarefa principal no nucleo 1: aguarda disparo do GPIO 32 (PMOD JA1), UART ou timer e envia a rajada */
 static void spi_master_task(void *pvParameters) {
     (void)pvParameters;
 

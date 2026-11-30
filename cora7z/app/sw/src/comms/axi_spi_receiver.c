@@ -1,6 +1,6 @@
 /**
  * @file axi_spi_receiver.c
- * @brief High-Speed AXI Quad SPI v3.2 LogiCORE Slave Receiver Driver Implementation.
+ * @brief Implementacao do driver receptor escravo para o nucleo AXI Quad SPI v3.2.
  */
 
 #include "comms/axi_spi_receiver.h"
@@ -35,7 +35,7 @@ int axi_spi_read_frame(uintptr_t base_addr,
     while (cycles < max_poll_cycles) {
         uint8_t b = 0;
         if (axi_spi_read_byte(base_addr, &b) == 0) {
-            cycles = 0; /* Reset timeout on valid byte to enforce inter-byte timeout */
+            cycles = 0; /* Zera o contador a cada byte valido para aplicar timeout entre bytes */
             if (!found_preamble) {
                 if (b == SPI_FRAME_PREAMBLE) {
                     raw_buf[0] = b;
@@ -45,63 +45,63 @@ int axi_spi_read_frame(uintptr_t base_addr,
             } else if (rx_idx < TELEMETRY_FRAME_HEADER_SIZE) {
                 raw_buf[rx_idx++] = b;
                 if (rx_idx == TELEMETRY_FRAME_HEADER_SIZE) {
-                    /* Header fully received (8 bytes: preamble, pkt_type, seq_id, payload_len, reserved_align) */
+                    /* Cabecalho completo (8 bytes: preambulo, pkt_type, seq_id, payload_len, reserved_align) */
                     payload_len = ntohs(frame_out->payload_len);
                     if (payload_len > SPI_MAX_PAYLOAD_LEN) {
-                        return -4; /* Length error: exceeds maximum payload capacity */
+                        return -4; /* Erro de comprimento: excede a capacidade maxima da carga util */
                     }
                 }
             } else if (rx_idx < (TELEMETRY_FRAME_HEADER_SIZE + (size_t)payload_len)) {
-                /* Reading payload bytes directly into frame_out->payload */
+                /* Grava os bytes da carga util diretamente em frame_out->payload */
                 frame_out->payload[rx_idx - TELEMETRY_FRAME_HEADER_SIZE] = b;
                 rx_idx++;
             } else if (rx_idx == (TELEMETRY_FRAME_HEADER_SIZE + (size_t)payload_len)) {
-                /* CRC-16 MSB */
+                /* Byte mais significativo (MSB) do CRC-16 */
                 frame_out->crc16 = (uint16_t)((uint16_t)b << 8);
                 rx_idx++;
             } else if (rx_idx == (TELEMETRY_FRAME_HEADER_SIZE + (size_t)payload_len + 1U)) {
-                /* CRC-16 LSB */
+                /* Byte menos significativo (LSB) do CRC-16 */
                 frame_out->crc16 |= (uint16_t)b;
                 rx_idx++;
             } else if (rx_idx == (TELEMETRY_FRAME_HEADER_SIZE + (size_t)payload_len + 2U)) {
-                /* EOF Delimiter */
+                /* Delimitador de fim de quadro (EOF) */
                 frame_out->eof_delim = b;
                 rx_idx++;
 
-                /* Check EOF Delimiter */
+                /* Confere delimitador EOF */
                 if (frame_out->eof_delim != SPI_FRAME_EOF_DELIM) {
-                    return -2; /* Framing / EOF delimiter error */
+                    return -2; /* Erro de enquadramento ou delimitador EOF */
                 }
 
-                /* Verify CRC-16-CCITT computed over header (8 bytes) + payload (payload_len bytes) */
+                /* Verifica CRC-16-CCITT calculado sobre cabecalho (8 B) + carga util (payload_len B) */
                 uint16_t expected_crc = frame_out->crc16;
                 uint16_t computed_crc = compute_crc16_ccitt(raw_buf, TELEMETRY_FRAME_HEADER_SIZE + (size_t)payload_len);
                 if (expected_crc != computed_crc) {
-                    return -3; /* Checksum mismatch */
+                    return -3; /* Divergencia na soma de verificacao */
                 }
 
-                return 0; /* Success */
+                return 0; /* Quadro valido */
             }
         } else {
             cycles++;
         }
     }
 
-    return -1; /* Timeout */
+    return -1; /* Timeout na espera de bytes */
 }
 
 int axi_spi_stage_ack(uintptr_t base_addr,
                       uint16_t seq_id,
                       uint8_t status_code) {
-    /* Padded layout ACK packet (15 bytes total):
-     * [0]    Preamble (0xA5)
-     * [1]    Packet Type (0x81: ACK)
-     * [2..3] Sequence ID (Big-Endian)
-     * [4..5] Payload Length (4 bytes, Big-Endian)
-     * [6..7] Reserved alignment padding (0x0000)
-     * [8..11] Payload (status_code, 0, 0, 0)
-     * [12..13] CRC-16-CCITT over [0..11] (Big-Endian)
-     * [14]   EOF Delimiter (0x5A)
+    /* Pacote ACK com preenchimento alinhado (15 bytes no total):
+     * [0]      Preambulo (0xA5)
+     * [1]      Tipo de pacote (0x81: ACK)
+     * [2..3]   ID de sequencia (Big-Endian)
+     * [4..5]   Tamanho da carga util (4 bytes, Big-Endian)
+     * [6..7]   Preenchimento de alinhamento reservado (0x0000)
+     * [8..11]  Carga util (status_code, 0, 0, 0)
+     * [12..13] CRC-16-CCITT sobre [0..11] (Big-Endian)
+     * [14]     Delimitador EOF (0x5A)
      */
     uint8_t ack_pkt[15];
     uint16_t plen = 4U;
@@ -124,19 +124,19 @@ int axi_spi_stage_ack(uintptr_t base_addr,
     ack_pkt[13] = (uint8_t)(crc & 0xFFU);
     ack_pkt[14] = SPI_FRAME_EOF_DELIM;
 
-    /* Flush any stale bytes from TX FIFO so ACK starts immediately at word 0 */
+    /* Descarta bytes residuais da FIFO TX para o ACK iniciar na palavra 0 */
     axi_spi_reset_tx_fifo(base_addr);
 
     for (size_t i = 0; i < sizeof(ack_pkt); i++) {
         if (axi_spi_write_byte(base_addr, ack_pkt[i]) != 0) {
-            return -1; /* TX FIFO Full */
+            return -1; /* FIFO TX cheia */
         }
     }
 
     return 0;
 }
 
-/* CRC-16-CCITT Look-up Table (Polynomial: 0x1021) matching ESP32 injector */
+/* Tabela de consulta CRC-16-CCITT (polinomio 0x1021) compativel com o injetor ESP32 */
 static const uint16_t s_crc16_table[256] = {
     0x0000, 0x1021, 0x2042, 0x3063, 0x4084, 0x50A5, 0x60C6, 0x70E7,
     0x8108, 0x9129, 0xA14A, 0xB16B, 0xC18C, 0xD1AD, 0xE1CE, 0xF1EF,
@@ -182,17 +182,17 @@ uint16_t axi_spi_crc16(const uint8_t *data, size_t len, uint16_t init_crc) {
 }
 
 int axi_spi_init(uintptr_t base_addr) {
-    /* 1. Software Reset via SRR */
+    /* 1. Reinicio por software via registrador SRR */
     AXI_IO_WRITE32(base_addr + SPI_REG_SRR, 0x0000000AU);
 
-    /* 2. Reset TX and RX FIFOs */
+    /* 2. Reinicia as FIFOs TX e RX */
     uint32_t cr = SPI_CR_SPE_MASK |
                   SPI_CR_TXFIFO_RST_MASK |
                   SPI_CR_RXFIFO_RST_MASK |
                   SPI_CR_MASTER_INHIBIT;
     AXI_IO_WRITE32(base_addr + SPI_REG_SPICR, cr);
 
-    /* 3. Enable SPI Subsystem in Slave Mode (Master=0, CPOL=0, CPHA=0) */
+    /* 3. Habilita o subsistema SPI em modo escravo (Master=0, CPOL=0, CPHA=0) */
     cr = SPI_CR_SPE_MASK | SPI_CR_MASTER_INHIBIT;
     AXI_IO_WRITE32(base_addr + SPI_REG_SPICR, cr);
 
@@ -204,7 +204,7 @@ uint32_t axi_spi_rx_count(uintptr_t base_addr) {
     if ((sr & SPI_SR_RX_EMPTY_MASK) != 0U) {
         return 0U;
     }
-    /* When not empty, occupancy register indicates number of words - 1 */
+    /* Quando nao vazia, o registrador de ocupacao indica (numero de palavras - 1) */
     uint32_t ocy = AXI_IO_READ32(base_addr + SPI_REG_RX_FIFO_OCY);
     return ocy + 1U;
 }
@@ -212,7 +212,7 @@ uint32_t axi_spi_rx_count(uintptr_t base_addr) {
 int axi_spi_read_byte(uintptr_t base_addr, uint8_t *byte_out) {
     uint32_t sr = AXI_IO_READ32(base_addr + SPI_REG_SPISR);
     if ((sr & SPI_SR_RX_EMPTY_MASK) != 0U) {
-        return -1; /* Empty */
+        return -1; /* FIFO RX vazia */
     }
     uint32_t data = AXI_IO_READ32(base_addr + SPI_REG_DRR);
     if (byte_out != NULL) {
@@ -224,7 +224,7 @@ int axi_spi_read_byte(uintptr_t base_addr, uint8_t *byte_out) {
 int axi_spi_write_byte(uintptr_t base_addr, uint8_t byte_in) {
     uint32_t sr = AXI_IO_READ32(base_addr + SPI_REG_SPISR);
     if ((sr & SPI_SR_TX_FULL_MASK) != 0U) {
-        return -1; /* Full */
+        return -1; /* FIFO TX cheia */
     }
     AXI_IO_WRITE32(base_addr + SPI_REG_DTR, (uint32_t)byte_in);
     return 0;
@@ -240,12 +240,12 @@ int axi_spi_parse_packet(const uint8_t *raw_buf,
     }
 
     if (raw_len < (SPI_HEADER_SIZE + SPI_TRAILER_SIZE)) {
-        return -4; /* Incomplete packet */
+        return -4; /* Pacote incompleto */
     }
 
-    /* Verify Preamble */
+    /* Valida preambulo */
     if (raw_buf[0] != SPI_PREAMBLE_BYTE0 || raw_buf[1] != SPI_PREAMBLE_BYTE1) {
-        return -2; /* Invalid preamble */
+        return -2; /* Preambulo invalido */
     }
 
     frame_out->header.payload_type = raw_buf[2];
@@ -257,15 +257,15 @@ int axi_spi_parse_packet(const uint8_t *raw_buf,
 
     uint32_t plen = frame_out->header.payload_len;
     if (plen > max_payload_len) {
-        return -1; /* Exceeds buffer capacity */
+        return -1; /* Excede a capacidade do buffer */
     }
 
     size_t expected_total = SPI_HEADER_SIZE + (size_t)plen + SPI_TRAILER_SIZE;
     if (raw_len < expected_total) {
-        return -4; /* Payload truncated */
+        return -4; /* Carga util truncada */
     }
 
-    /* Copy payload data */
+    /* Copia os dados da carga util */
     if (plen > 0U && payload_out != NULL) {
         memcpy(payload_out, &raw_buf[SPI_HEADER_SIZE], plen);
         frame_out->payload = payload_out;
@@ -273,18 +273,19 @@ int axi_spi_parse_packet(const uint8_t *raw_buf,
         frame_out->payload = NULL;
     }
 
-    /* Extract received CRC-16 (Big-Endian) */
+    /* Extrai CRC-16 recebido (Big-Endian) */
     size_t crc_offset = SPI_HEADER_SIZE + plen;
     frame_out->crc16_received = (uint16_t)(((uint16_t)raw_buf[crc_offset] << 8) |
                                            ((uint16_t)raw_buf[crc_offset + 1]));
 
-    /* Compute CRC-16 over Header + Payload */
+    /* Calcula CRC-16 sobre cabecalho + carga util */
     frame_out->crc16_computed = axi_spi_crc16(raw_buf, SPI_HEADER_SIZE + plen, 0xFFFFU);
     frame_out->crc_valid = (frame_out->crc16_computed == frame_out->crc16_received);
 
     return frame_out->crc_valid ? 0 : -3;
 }
 
+/* Estado interno da FSM de drenagem para pacotes SPI legados */
 static uint8_t s_hdr[SPI_HEADER_SIZE];
 static uint8_t s_trl[SPI_TRAILER_SIZE];
 static size_t  s_rx_idx = 0;
@@ -337,7 +338,7 @@ int axi_spi_drain_frame(uintptr_t base_addr,
                     if (s_plen > max_payload_len) {
                         s_found_sync = false;
                         s_rx_idx = 0;
-                        return -1; /* Payload overflow */
+                        return -1; /* Estouro da carga util */
                     }
                 }
             } else if (s_rx_idx < (SPI_HEADER_SIZE + (size_t)s_plen)) {
@@ -356,7 +357,7 @@ int axi_spi_drain_frame(uintptr_t base_addr,
                     frame_out->crc16_computed = crc;
                     frame_out->crc_valid = (crc == frame_out->crc16_received);
 
-                    /* Reset FSM for next packet */
+                    /* Reinicia a FSM para o proximo pacote */
                     s_found_sync = false;
                     s_rx_idx = 0;
                     s_plen = 0;
@@ -367,7 +368,7 @@ int axi_spi_drain_frame(uintptr_t base_addr,
             cycles++;
             if (s_found_sync) {
                 s_idle_cycles++;
-                /* If packet in progress stalls for > 1,000,000 cycles (~1.5 ms), reset */
+                /* Se o pacote em andamento travar por mais de 1.000.000 ciclos (~1,5 ms), reinicia */
                 if (s_idle_cycles > 1000000U) {
                     s_found_sync = false;
                     s_rx_idx = 0;
@@ -377,5 +378,5 @@ int axi_spi_drain_frame(uintptr_t base_addr,
         }
     }
 
-    return -1; /* Timeout / In progress */
+    return -1; /* Timeout ou recepcao em andamento */
 }

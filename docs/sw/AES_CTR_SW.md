@@ -1,16 +1,16 @@
-# Módulo de Software: aes_ctr_sw (Cifragem AES-128-CTR em C11)
-## Modelo de Referência NIST SP 800-38A para ARM Cortex-A9 @ 667 MHz
+# Módulo de Software: `aes_ctr_sw` (Cifragem AES-128-CTR em C11)
+## Modelo de Referência NIST SP 800-38A para ARM Cortex-A9 a 650 MHz
 
-Os arquivos [`aes_ctr_sw.c`](../../cora7z/app/sw/src/crypto/aes_ctr_sw.c) e [`aes_ctr_sw.h`](../../cora7z/app/sw/src/crypto/aes_ctr_sw.h) fornecem a implementação em C11 da cifra simétrica de bloco AES-128 operando no Modo Contador (CTR), servindo como padrão de referência funcional (*golden model*) e como componente de software do Cenário 1 e Cenário 2.
+Os arquivos [`aes_ctr_sw.c`](../../cora7z/app/sw/src/crypto/aes_ctr_sw.c) e [`aes_ctr_sw.h`](../../cora7z/app/sw/src/crypto/aes_ctr_sw.h) fornecem a implementação em C11 da cifra simétrica de bloco AES-128 operando no Modo Contador (CTR), servindo como padrão de referência funcional (*golden model*) e como componente de software dos Cenários 1 e 2.
 
 ---
 
 ## 1. Visão Geral e Propósito no Sistema
 
-O módulo implementa rigorosamente a especificação do **NIST FIPS-197** e **NIST SP 800-38A**:
-1. **Linha de Base Criptográfica:** Permite mensurar com precisão o custo computacional imposto à CPU quando ela é obrigada a executar transformações de matriz de Galois, tabelas S-Box e expansão de chaves sequencialmente por software.
-2. **Validação de Vetores de Ouro:** Valida bit-a-bit a saída do acelerador de hardware na FPGA (`aes_accel.vhdl`) contra vetores conhecidos do NIST.
-3. **Simetria de Cifragem/Decifragem:** No modo CTR, a decifragem é idêntica à cifragem (basta aplicar a mesma chave e o mesmo IV com a operação XOR).
+O módulo implementa a especificação **NIST FIPS-197** e **NIST SP 800-38A**:
+1. **Linha de Base Criptográfica:** mensura o custo computacional imposto à CPU quando ela executa transformações de matriz de Galois, tabelas S-Box e expansão de chaves sequencialmente em software.
+2. **Validação de Vetores de Ouro:** valida bit a bit a saída do acelerador de hardware na FPGA (`aes_accel.vhdl`) contra vetores oficiais do NIST e nos testes de paridade HIL (`Case 3 == Case 1`, `Case 4 == Case 2`).
+3. **Simetria de Cifragem e Decifragem:** no modo CTR, a decifragem executa a mesma operação XOR com a mesma chave e o mesmo IV, permitindo verificar a integridade ponta a ponta via loopback reverso.
 
 ---
 
@@ -29,8 +29,8 @@ void aes_ctr_sw_crypt(aes_ctr_ctx_t *ctx, const uint8_t *in, uint8_t *out, uint3
 ### Estrutura de Contexto (`aes_ctr_ctx_t`)
 ```c
 typedef struct {
-    uint32_t round_keys[44]; // 10 rodadas * 4 palavras + 4 palavras chave original
-    uint8_t  counter_block[16]; // Vetor IV de 128 bits com contador big-endian
+    uint32_t round_keys[44];    // 10 rodadas * 4 palavras + 4 palavras da chave original
+    uint8_t  counter_block[16]; // Vetor IV de 128 bits com contador Big-Endian
     uint8_t  keystream[16];     // Bloco ativo de keystream para operação XOR
     uint32_t keystream_pos;     // Deslocamento de byte dentro do bloco
 } aes_ctr_ctx_t;
@@ -38,9 +38,8 @@ typedef struct {
 
 ---
 
-## 3. Custo Computacional na CPU (O Porquê do Offload)
+## 3. Custo Computacional na CPU e Ganho do Offload
 
-A execução em software puro do AES exige uma extensa quantidade de instruções para cada bloco de 16 bytes:
-* 10 chamadas sucessivas à função de rodada, cada uma contendo 16 acessos a tabelas de substituição na memória, permutações de bytes e cálculos aritméticos em $\text{GF}(2^8)$ com a função `xtime`.
-* **Custo em Ciclos de Clock:** Um bloco de 1024 bytes (64 blocos AES) consome cerca de **360.000 ciclos de CPU** no Cortex-A9 a 667 MHz (~540 µs).
-* **Vantagem do Offload para a PL:** O acelerador de hardware [`aes_accel.vhdl`](../hw/AES_ACCEL.md) executa o mesmo processamento em apenas **829 ciclos de clock a 100 MHz (8,29 µs)**, resultando em um ganho de velocidade de mais de **40 vezes** na etapa de cifragem isolada e **1,56x no pipeline completo de ponta a ponta**.
+A execução em software puro do AES-128-CTR exige 10 chamadas de rodada para cada bloco de 16 bytes, envolvendo consultas a tabelas de substituição em memória, permutações de bytes e multiplicações em $\text{GF}(2^8)$ via `xtime`:
+- **Custo em Ciclos de CPU:** nas cargas ADR-020 (`453 B` a `1154 B` após LZSS), a etapa criptográfica em software consome aproximadamente `590k` a `1,330k` ciclos no ARM Cortex-A9 a `650 MHz` (`~0.91` a `2.05 ms`).
+- **Ganho do Offload para a PL:** o acelerador [`aes_accel.vhdl`](../hw/AES_ACCEL.md) executa a mesma operação em `668` a `1,679` ciclos a `100 MHz` (`6.68` a `16.79 us`), economizando `474k` a `1,215k` ciclos líquidos de CPU e entregando **`1.17x` a `1.24x` de aceleração ponta a ponta** no Cenário 3 (`SW LZSS + PL AES-CTR`).

@@ -1,6 +1,6 @@
 /**
  * @file aes_ctr_sw.c
- * @brief High-Performance NIST SP 800-38A Compliant AES-128-CTR Cryptography Engine.
+ * @brief Implementacao da interface de alto nivel AES-128-CTR e autoteste NIST SP 800-38A.
  */
 
 #include "aes_ctr_sw.h"
@@ -27,7 +27,7 @@ int aes_128_ctr_crypt(const uint8_t key[AES_CTR_KEY_SIZE],
 }
 
 int aes_128_ctr_self_test(void) {
-    /* NIST SP 800-38A Section F.5.1 Official Vectors (128-bit Key, 4 Blocks) */
+    /* Vetores oficiais NIST SP 800-38A Secao F.5.1 (chave 128 bits, 4 blocos) */
     static const uint8_t nist_key[16] = {
         0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
         0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c
@@ -77,7 +77,7 @@ int aes_128_ctr_self_test(void) {
         return AES_CTR_ERR_SELFTEST;
     }
 
-    /* Verify round-trip decryption: Ciphertext -> Plaintext */
+    /* Verifica decifragem de ida e volta: texto cifrado -> texto claro */
     uint8_t pt_reconstructed[64];
     aes128_ctr_init(&ctx, nist_key, nist_iv);
     aes128_ctr_crypt(&ctx, ct_calc, pt_reconstructed, sizeof(ct_calc));

@@ -1,6 +1,6 @@
 # ==============================================================================
-# build_bitstream.tcl: Non-interactive Vivado Synthesis, Implementation,
-# Bitstream Generation and XSA Export with Bitstream for Cora Z7-10
+# build_bitstream.tcl: Sintese, implementacao, geracao de bitstream e
+# exportacao do container XSA com bitstream para a placa Cora Z7-10 em modo batch
 # ==============================================================================
 
 set script_dir [file dirname [file normalize [info script]]]
@@ -25,7 +25,7 @@ puts "=== BITSTREAM BUILD === Opening Vivado project: $xpr_path"
 puts "================================================================================"
 open_project $xpr_path
 
-# Add XDC constraints to constrs_1 if not already added
+# Adiciona restricoes fisicas XDC em constrs_1 caso ainda nao estejam vinculadas
 set existing_xdc [get_files -of_objects [get_filesets constrs_1] [file tail $xdc_path]]
 if {[llength $existing_xdc] == 0} {
     puts "=== BITSTREAM BUILD === Adding XDC constraints: $xdc_path"
@@ -35,12 +35,12 @@ if {[llength $existing_xdc] == 0} {
     puts "=== BITSTREAM BUILD === XDC constraints already present in constrs_1."
 }
 
-# Open and validate Block Design
+# Abre e valida o Block Design antes da geracao dos alvos
 set bd_file [lindex [get_files *.bd] 0]
 puts "=== BITSTREAM BUILD === Opening Block Design: $bd_file"
 open_bd_design $bd_file
 
-# Refresh module references if out of date
+# Atualiza referencias de modulos RTL caso tenham sido modificadas
 puts "=== BITSTREAM BUILD === Updating module references..."
 catch { update_module_reference [get_ips *accel*] }
 catch { update_module_reference [get_ips *engine*] }
@@ -53,7 +53,7 @@ save_bd_design
 puts "=== BITSTREAM BUILD === Generating Block Design Targets (forced)..."
 generate_target -force all $bd_file
 
-# Ensure top wrapper is present and set as top
+# Garante que o wrapper HDL de topo exista e esteja definido como top module
 set wrapper_file [make_wrapper -files $bd_file -top -force]
 if {[file exists $wrapper_file]} {
     add_files -norecurse $wrapper_file
@@ -64,7 +64,7 @@ if {[file exists $wrapper_file]} {
 }
 
 # ------------------------------------------------------------------------------
-# 1. Synthesis
+# 1. Sintese (synth_1)
 # ------------------------------------------------------------------------------
 puts "================================================================================"
 puts "=== BITSTREAM BUILD === Resetting and Starting Synthesis Run: synth_1"
@@ -83,7 +83,7 @@ if {![string match "*Complete*" $synth_status]} {
 }
 
 # ------------------------------------------------------------------------------
-# 2. Implementation and Bitstream Generation
+# 2. Implementacao e geracao de bitstream (impl_1)
 # ------------------------------------------------------------------------------
 puts "================================================================================"
 puts "=== BITSTREAM BUILD === Starting Implementation Run: impl_1 (to write_bitstream)"
@@ -101,7 +101,7 @@ if {![string match "*Complete*" $impl_status]} {
 }
 
 # ------------------------------------------------------------------------------
-# 3. Timing and Resource Reports
+# 3. Relatorios de temporizacao, utilizacao de recursos e DRC
 # ------------------------------------------------------------------------------
 puts "================================================================================"
 puts "=== BITSTREAM BUILD === Generating Implementation Reports in $out_dir"
@@ -112,7 +112,7 @@ report_utilization -file "$out_dir/utilization.rpt"
 report_timing_summary -file "$out_dir/timing_summary.rpt"
 report_drc -file "$out_dir/drc.rpt"
 
-# Check timing slack
+# Verifica folgas de temporizacao (WNS, TNS, WHS)
 set wns [get_property STATS.WNS [get_runs impl_1]]
 set tns [get_property STATS.TNS [get_runs impl_1]]
 set whs [get_property STATS.WHS [get_runs impl_1]]
@@ -128,7 +128,7 @@ if {$wns ne "" && $wns < 0.0} {
 }
 
 # ------------------------------------------------------------------------------
-# 4. Hardware Platform Export with Bitstream
+# 4. Exportacao da plataforma de hardware fixa com bitstream (XSA)
 # ------------------------------------------------------------------------------
 puts "================================================================================"
 puts "=== BITSTREAM BUILD === Exporting Fixed Hardware Platform with Bitstream: $xsa_out"

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""CLI tool to synthesize the ESP32 Embedded Dataset C header/source artifacts."""
+"""Ferramenta CLI para sintetizar telemetry_dataset.h/.c em tempo de compilacao.
+
+Gera o dataset em flash (secao .rodata) para o firmware ESP32 com quadros de
+1024 B (64 registros de 16 B) nos perfis Quiescent, Dynamic e Chaotic (ADR-020).
+"""
 
 from __future__ import annotations
 
@@ -78,7 +82,7 @@ def format_c_header(
     frames_per_profile: int,
     header_only: bool = True,
 ) -> str:
-    """Render a self-contained C11/C++ compatible header for the Embedded Dataset."""
+    """Renderiza um cabecalho C11/C++ autonomo para o dataset em flash."""
     total_frames = len(dataset)
     lines: list[str] = [
         "/**",
@@ -163,7 +167,7 @@ def format_c_source(
     dataset: Sequence[tuple[EntropyProfile, bytes]],
     header_include: str,
 ) -> str:
-    """Render the companion C11 source file defining the flash .rodata dataset."""
+    """Renderiza o arquivo fonte C11 complementar que define o dataset em .rodata."""
     lines: list[str] = [
         "/**",
         " * @file telemetry_dataset.c",
@@ -195,7 +199,7 @@ def write_dataset_artifacts(
     config_path: Path | None = None,
     out_source: Path | None = None,
 ) -> list[tuple[EntropyProfile, bytes]]:
-    """Generate the Embedded Dataset and write the C header (and optional C source)."""
+    """Gera o dataset deterministico e grava o cabecalho C (e fonte C opcional)."""
     if seed < 0:
         raise ValueError(f"seed must be >= 0, got {seed}")
 
@@ -263,7 +267,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entry point returning 0 on success or non-zero on validation/I/O error."""
+    """Ponto de entrada CLI: retorna 0 em sucesso ou diferente de zero em erro de validacao/E-S."""
     parser = _build_arg_parser()
     args = parser.parse_args(argv)
     try:

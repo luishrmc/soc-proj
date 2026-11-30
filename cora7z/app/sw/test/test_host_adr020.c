@@ -1,14 +1,14 @@
 /**
  * @file test_host_adr020.c
- * @brief Host-Executable C11 Verification & Behavioral Hardware Mock Suite for ADR-020.
+ * @brief Suite de verificacao C11 em host com modelo comportamental de hardware para ADR-020.
  *
- * Compiles natively with gcc (-std=c11 -Wall -Wextra -Werror) against bare-metal
- * SW sources using host_mock_read32/host_mock_write32 to statically validate:
- *   1. Standard test_sw_pipeline_run_all() & test_sw_pipeline_benchmark_sweep()
- *   2. All 30 Embedded Dataset frames (10 Quiescent, 10 Dynamic, 10 Chaotic @ 1024 B)
- *      across Cases 1..4 with Space Savings % ordering and 1154 B expansion bounds
- *   3. Wire-level 1035 B TelemetryFrame -> axi_spi_read_frame() -> axi_spi_stage_ack()
- *      CRC-16-CCITT & framing fidelity matching esp32/main/spi_injector_master.c
+ * Compila nativamente com gcc (-std=c11 -Wall -Wextra -Werror) sobre os fontes
+ * bare-metal usando host_mock_read32/host_mock_write32 para validar:
+ *   1. test_sw_pipeline_run_all() e test_sw_pipeline_benchmark_sweep()
+ *   2. Todos os 30 quadros do conjunto embarcado (10 Quiescent, 10 Dynamic, 10 Chaotic @ 1024 B)
+ *      nos Casos 1..4, ordenacao de economia de espaco e limite de expansao de 1154 B
+ *   3. Contrato SPI no fio de 1035 B (TelemetryFrame -> axi_spi_read_frame() -> axi_spi_stage_ack())
+ *      com fidelidade de CRC-16-CCITT e enquadramento compativel com esp32/main/spi_injector_master.c
  */
 
 #include <assert.h>
@@ -27,7 +27,7 @@
 #include "utils/test_sw_pipeline.h"
 
 /* ========================================================================= */
-/* Behavioral Hardware Model for Dual-Port BRAM, CSRs, and AXI Quad SPI      */
+/* Modelo comportamental de hardware para BRAM de porta dupla, CSRs e SPI    */
 /* ========================================================================= */
 
 static uint8_t s_lzss_bram_in[ACCEL_BRAM_CAPACITY_BYTES];
@@ -54,15 +54,18 @@ static size_t s_spi_rx_tail = 0U;
 static uint8_t s_spi_tx_fifo[256];
 static size_t s_spi_tx_len = 0U;
 
+/** @brief Reinicia os ponteiros da FIFO RX simulada do controlador SPI. */
 static void mock_spi_reset_rx(void) {
     s_spi_rx_head = 0U;
     s_spi_rx_tail = 0U;
 }
 
+/** @brief Reinicia o contador da FIFO TX simulada do controlador SPI. */
 static void mock_spi_reset_tx(void) {
     s_spi_tx_len = 0U;
 }
 
+/** @brief Insere bytes de entrada na FIFO RX simulada para leitura via DRR. */
 static void mock_spi_push_rx_bytes(const uint8_t *buf, size_t len) {
     for (size_t i = 0; i < len; i++) {
         assert(s_spi_rx_tail < MOCK_SPI_FIFO_CAP);
@@ -70,7 +73,7 @@ static void mock_spi_push_rx_bytes(const uint8_t *buf, size_t len) {
     }
 }
 
-/* Faithful model of lzss_accel.vhdl (window=256, lookahead=16, min_match=3) */
+/* Modelo exato de lzss_accel.vhdl (janela=256, lookahead=16, min_match=3) */
 static size_t ref_lzss_hw_compress(const uint8_t *src, size_t src_len, uint8_t *dst) {
     dst[0] = (uint8_t)((src_len >> 8) & 0xFFU);
     dst[1] = (uint8_t)(src_len & 0xFFU);
@@ -142,6 +145,7 @@ static void bram_write_le32(uint8_t *mem, size_t offset, uint32_t val) {
     mem[offset + 3U] = (uint8_t)((val >> 24) & 0xFFU);
 }
 
+/** @brief Despachante de leitura MMIO simulada (BRAMs, CSRs e AXI Quad SPI). */
 uint32_t host_mock_read32(uintptr_t addr) {
     if (addr >= LZSS_BRAM_IN_BASEADDR && addr < LZSS_BRAM_IN_BASEADDR + ACCEL_BRAM_CAPACITY_BYTES) {
         return bram_read_le32(s_lzss_bram_in, (size_t)(addr - LZSS_BRAM_IN_BASEADDR));
@@ -201,6 +205,7 @@ uint32_t host_mock_read32(uintptr_t addr) {
     return 0U;
 }
 
+/** @brief Despachante de escrita MMIO simulada (BRAMs, CSRs e AXI Quad SPI). */
 void host_mock_write32(uintptr_t addr, uint32_t val) {
     if (addr >= LZSS_BRAM_IN_BASEADDR && addr < LZSS_BRAM_IN_BASEADDR + ACCEL_BRAM_CAPACITY_BYTES) {
         bram_write_le32(s_lzss_bram_in, (size_t)(addr - LZSS_BRAM_IN_BASEADDR), val);
@@ -284,9 +289,10 @@ void host_mock_write32(uintptr_t addr, uint32_t val) {
 }
 
 /* ========================================================================= */
-/* Additional ADR-020 Validation Routines                                    */
+/* Rotinas adicionais de validacao ADR-020                                   */
 /* ========================================================================= */
 
+/** @brief Valida todos os 30 quadros do conjunto embarcado nos 4 cenarios. */
 static int verify_full_30_frame_dataset(void) {
     printf("[HOST TEST] Exhaustive 30-frame ADR-020 dataset validation across 4 scenarios...\n");
 
@@ -333,6 +339,7 @@ static int verify_full_30_frame_dataset(void) {
     return 0;
 }
 
+/** @brief Valida serializacao de 1035 B, ACK de 15 B e rejeicao -4 por tamanho excedido. */
 static int verify_spi_wire_frame_contract(void) {
     printf("[HOST TEST] SPI 1035 B TelemetryFrame + 15 B ACK wire contract round-trip...\n");
     assert(TELEMETRY_FRAME_TOTAL_SIZE == 1035U);
@@ -348,7 +355,7 @@ static int verify_spi_wire_frame_contract(void) {
         uint16_t seq = (uint16_t)(k + 1U);
         const telemetry_dataset_entry_t *entry = &g_telemetry_dataset[sample_idx[k]];
 
-        /* Serialize wire frame identically to esp32/main/spi_injector_master.c */
+        /* Serializa o quadro no fio de forma identica a esp32/main/spi_injector_master.c */
         TelemetryFrame tx;
         tx.preamble = SPI_FRAME_PREAMBLE;
         tx.pkt_type = SPI_PKT_TYPE_TELEMETRY;
@@ -373,7 +380,7 @@ static int verify_spi_wire_frame_contract(void) {
         assert(ntohs(rx.payload_len) == TELEMETRY_PAYLOAD_SIZE);
         assert(memcmp(rx.payload, entry->payload, TELEMETRY_PAYLOAD_SIZE) == 0);
 
-        /* Verify staged 15-byte ACK frame */
+        /* Verifica quadro ACK preparado de 15 bytes */
         assert(axi_spi_stage_ack(AXI_SPI_DEFAULT_BASEADDR, seq, 0x00U) == 0);
         assert(s_spi_tx_len == 15U);
         assert(s_spi_tx_fifo[0] == SPI_FRAME_PREAMBLE);
@@ -386,7 +393,7 @@ static int verify_spi_wire_frame_contract(void) {
         assert(s_spi_tx_fifo[13] == (uint8_t)(ack_crc & 0xFFU));
     }
 
-    /* Verify oversized payload_len returns distinct -4 length error */
+    /* Verifica se payload_len acima de 1024 B retorna erro distinto -4 */
     {
         uint8_t bad_hdr[8] = {
             SPI_FRAME_PREAMBLE, SPI_PKT_TYPE_TELEMETRY,

@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """
-build_sw.py: Automated Vitis 2026.1 Unified Platform & Firmware Build Engine
-=============================================================================
-Configures the bare-metal software workspace on ARM Cortex-A9 (ps7_cortexa9_0)
-using the Vitis 2026.1 Python API:
-  1. Creates or updates the hardware platform component from cora7z_top.xsa.
-  2. Generates and compiles the standalone Board Support Package (BSP).
-  3. Creates or updates the embedded application component (cora7z_firmware).
-  4. Copies application source files from cora7z/app/sw/src/.
-  5. Compiles and links the application with ARM GCC, producing the .elf binary.
-=============================================================================
+build_sw.py: Automacao de compilacao da plataforma e firmware bare-metal no Vitis 2026.1
+=======================================================================================
+Configura o workspace de software no ARM Cortex-A9 (ps7_cortexa9_0) via API Python do Vitis:
+  1. Cria ou atualiza o componente de plataforma a partir de cora7z_top.xsa.
+  2. Gera e compila o Board Support Package (BSP) standalone.
+  3. Cria ou atualiza o componente de aplicacao embarcada (cora7z_firmware).
+  4. Sincroniza os arquivos-fonte de cora7z/app/sw/src/ e atualiza UserConfig.cmake.
+  5. Compila e vincula o aplicativo com ARM GCC, gerando o binario .elf.
+=======================================================================================
 """
 
 import re
@@ -18,11 +17,11 @@ import os
 import shutil
 from pathlib import Path
 
-# Identify repository root
+# Localiza a raiz do repositorio
 script_dir = Path(__file__).resolve().parent
 repo_root = script_dir.parents[3]
 
-# Workspace and hardware artifact paths
+# Caminhos do workspace e dos artefatos de hardware
 workspace_dir = repo_root / "cora7z" / "app" / "sw" / "vitis"
 xsa_path = repo_root / "cora7z" / "app" / "hw" / "vivado" / "cora7z_top.xsa"
 src_dir = repo_root / "cora7z" / "app" / "sw" / "src"
@@ -31,7 +30,7 @@ out_dir = repo_root / "out" / "vitis" / context
 out_dir.mkdir(parents=True, exist_ok=True)
 workspace_dir.mkdir(parents=True, exist_ok=True)
 
-# Remove stale workspace lock file if left over from previous process
+# Remove arquivo de trava residual do workspace se houver processo anterior interrompido
 lock_file = workspace_dir / "_ide" / ".wsdata" / ".lock"
 if lock_file.is_file():
     try:
@@ -58,13 +57,13 @@ except ImportError as err:
     print("Ensure this script is executed via: vitis -s cora7z/app/sw/scripts/build_sw.py", file=sys.stderr)
     sys.exit(1)
 
-# Initialize Vitis client
+# Inicializa o cliente Vitis
 client = vitis.create_client()
 client.set_workspace(path=str(workspace_dir))
 print("[VITIS] Workspace initialized successfully.")
 
 # -----------------------------------------------------------------------------
-# 1. Platform Component Management
+# 1. Gerenciamento do componente de plataforma (BSP)
 # -----------------------------------------------------------------------------
 platform_name = "cora7z_platform"
 platform = None
@@ -94,7 +93,7 @@ platform.build()
 print("[VITIS] Platform component built successfully.")
 
 # -----------------------------------------------------------------------------
-# 2. Application Component Management
+# 2. Gerenciamento do componente de aplicacao
 # -----------------------------------------------------------------------------
 app_name = "cora7z_firmware"
 app = None
@@ -113,11 +112,11 @@ except Exception:
     )
     print(f"[VITIS] Application component '{app_name}' created.")
 
-# Synchronize source files recursively into application component
+# Sincroniza arquivos-fonte recursivamente para dentro do componente de aplicacao
 app_src_dir = workspace_dir / app_name / "src"
 app_src_dir.mkdir(parents=True, exist_ok=True)
 
-# Remove stale flat or deleted .c/.h files from previous layouts while preserving Vitis CMake metadata
+# Remove arquivos .c/.h antigos preservando os metadados CMake do Vitis
 for old_file in list(app_src_dir.rglob("*.[ch]")):
     old_file.unlink()
 for sub in sorted([d for d in app_src_dir.iterdir() if d.is_dir() and not d.name.startswith(".")]):
@@ -137,7 +136,7 @@ for src_file in sorted(src_dir.rglob("*.[ch]")):
         include_subdirs.add(rel_path.parent.as_posix())
     print(f"[VITIS] Copied '{rel_path.as_posix()}' -> {dest_file}")
 
-# Update UserConfig.cmake so Vitis CMake compiles subdirectory .c files and resolves headers
+# Atualiza UserConfig.cmake para compilar subdiretorios .c e resolver cabecalhos
 user_cfg = app_src_dir / "UserConfig.cmake"
 if user_cfg.is_file():
     cfg_text = user_cfg.read_text(encoding="utf-8")
@@ -163,7 +162,7 @@ if user_cfg.is_file():
     print(f"[VITIS] Updated UserConfig.cmake ({len(copied_c_relpaths)} subdirectory sources).")
 
 # -----------------------------------------------------------------------------
-# 3. Application Compilation
+# 3. Compilacao da aplicacao
 # -----------------------------------------------------------------------------
 print(f"[VITIS] Compiling application component '{app_name}'...")
 try:
@@ -174,11 +173,10 @@ except Exception as build_err:
     client.close()
     sys.exit(1)
 
-# Verify generated .elf
+# Verifica o binario .elf gerado e copia para out/vitis/
 elf_candidates = list((workspace_dir / app_name).glob("**/*.elf"))
 if elf_candidates:
     print(f"[SUCCESS] Generated executable binary: {elf_candidates[0]}")
-    # Copy .elf to out_dir for archival and easy reference
     shutil.copy2(elf_candidates[0], out_dir / f"{app_name}.elf")
 else:
     print("[WARNING] Build reported success, but no .elf file was detected.")

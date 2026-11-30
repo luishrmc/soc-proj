@@ -1,14 +1,13 @@
 /******************************************************************************
-* Company:       UFMG / Embedded Systems & SoC Laboratory
-* Engineer:      Antigravity Agentic Assistant & User
-* Project:       Zynq-7010 PS/PL Compression & Encryption Benchmark
-* Target SoC:    Xilinx Zynq-7010 (Digilent Cora Z7-10)
-* Tool Version:  Vitis 2026.1 Unified / ARM GCC 13.x
-* File:          main.c
-* Description:   Bare-metal baseline verification firmware for Cortex-A9.
-*                Performs PMU calibration, self-checks reference AES-CTR software
-*                model against NIST SP 800-38A golden vectors, manages autonomous
-*                ESP32 hardware triggering via PMOD JA1, and ingests SPI telemetry.
+* Empresa:       UFMG / Laboratorio de Sistemas Embarcados e SoC
+* Projeto:       Benchmark Heterogeneo PS/PL (Compressao e Cifragem) no Zynq-7010
+* SoC Alvo:      Xilinx Zynq-7010 (Digilent Cora Z7-10)
+* Ferramentas:   Vitis 2026.1 Unified / ARM GCC 13.x
+* Arquivo:       main.c
+* Descricao:     Firmware bare-metal principal no Cortex-A9 (Core 0).
+*                Calibra a PMU, valida o modelo de referencia AES-CTR contra
+*                vetores NIST SP 800-38A, dispara rajadas do ESP32 via PMOD JA1
+*                e executa ingestao SPI com bufferizacao sem perda.
 ******************************************************************************/
 
 #include <stdint.h>
@@ -24,6 +23,7 @@
 #include "utils/telemetry_dataset.h"
 #include "utils/test_sw_pipeline.h"
 
+/** @brief Identifica o perfil de entropia comparando a carga util com o conjunto embarcado. */
 static const char *identify_entropy_profile(const uint8_t *payload, size_t len) {
     if (payload != NULL && len == TELEMETRY_PAYLOAD_SIZE) {
         for (size_t i = 0; i < TELEMETRY_DATASET_FRAME_COUNT; i++) {
@@ -36,63 +36,65 @@ static const char *identify_entropy_profile(const uint8_t *payload, size_t len) 
 }
 
 /* ========================================================================= */
-/* PS EMIO GPIO Hardware Trigger for ESP32 Data Injector                     */
-/* PMOD JA Pin 1 (Package Pin Y18, Bank 34, 3.3V LVCMOS)                     */
-/* Active-Low pulse sent to ESP32 BTN_TRIGGER (GPIO 32)                      */
+/* Disparo por hardware via GPIO EMIO do PS para o injetor de dados ESP32    */
+/* PMOD JA Pino 1 (Pino Y18 do encapsulamento, Banco 34, 3.3V LVCMOS)        */
+/* Pulso ativo em nivel baixo enviado ao pino BTN_TRIGGER (GPIO 32) do ESP32 */
 /* ========================================================================= */
 #define PS_GPIO_BASEADDR       0xE000A000U
-#define PS_GPIO_DATA_2_OFFSET  0x0048U  /* Bank 2 Data (EMIO [31:0]) */
-#define PS_GPIO_DIRM_2_OFFSET  0x0284U  /* Bank 2 Direction Mode */
-#define PS_GPIO_OEN_2_OFFSET   0x0288U  /* Bank 2 Output Enable */
+#define PS_GPIO_DATA_2_OFFSET  0x0048U  /* Dados do Banco 2 (EMIO [31:0]) */
+#define PS_GPIO_DIRM_2_OFFSET  0x0284U  /* Direcao do Banco 2 */
+#define PS_GPIO_OEN_2_OFFSET   0x0288U  /* Habilitacao de saida do Banco 2 */
 
+/** @brief Configura o pino EMIO 0 (Banco 2) como saida em nivel alto (repouso). */
 static void esp32_trigger_init(void) {
-    /* Set Bank 2 bit 0 (EMIO pin 0) as Output */
+    /* Define bit 0 do Banco 2 (EMIO pino 0) como saida */
     uint32_t dirm = Xil_In32(PS_GPIO_BASEADDR + PS_GPIO_DIRM_2_OFFSET);
     Xil_Out32(PS_GPIO_BASEADDR + PS_GPIO_DIRM_2_OFFSET, dirm | 0x01U);
 
-    /* Enable Output for Bank 2 bit 0 */
+    /* Habilita o driver de saida para o bit 0 do Banco 2 */
     uint32_t oen = Xil_In32(PS_GPIO_BASEADDR + PS_GPIO_OEN_2_OFFSET);
     Xil_Out32(PS_GPIO_BASEADDR + PS_GPIO_OEN_2_OFFSET, oen | 0x01U);
 
-    /* Idle State: HIGH (inactive for active-low button with pull-up) */
+    /* Estado de repouso: ALTO (inativo para entrada ativa em baixo com pull-up) */
     uint32_t data = Xil_In32(PS_GPIO_BASEADDR + PS_GPIO_DATA_2_OFFSET);
     Xil_Out32(PS_GPIO_BASEADDR + PS_GPIO_DATA_2_OFFSET, data | 0x01U);
 }
 
+/** @brief Emite pulso ativo em baixo de 250 us para disparar uma rajada SPI no ESP32. */
 static void trigger_esp32_burst(void) {
-    /* Drive LOW (ESP32 GPIO 32 triggers on falling-edge ISR with 50 ms lockout) */
+    /* Coloca em BAIXO (GPIO 32 do ESP32 dispara na borda de descida com trava de 50 ms) */
     uint32_t data = Xil_In32(PS_GPIO_BASEADDR + PS_GPIO_DATA_2_OFFSET);
     Xil_Out32(PS_GPIO_BASEADDR + PS_GPIO_DATA_2_OFFSET, data & ~0x01U);
 
-    /* Short 250 us pulse avoids blocking past Frame 0 (~4.14 ms @ 2 MHz) */
+    /* Pulso curto de 250 us evita bloquear antes da chegada do Quadro 0 (~4,14 ms a 2 MHz) */
     usleep(250);
 
-    /* Release back to HIGH (idle) */
+    /* Retorna para nivel ALTO (repouso) */
     data = Xil_In32(PS_GPIO_BASEADDR + PS_GPIO_DATA_2_OFFSET);
     Xil_Out32(PS_GPIO_BASEADDR + PS_GPIO_DATA_2_OFFSET, data | 0x01U);
 }
 
 /* ========================================================================= */
-/* ARM Cortex-A9 Performance Monitor Unit (PMU / CP15) Routines             */
+/* Rotinas da Unidade de Monitoramento de Desempenho (PMU / CP15) Cortex-A9  */
 /* ========================================================================= */
 
 /**
- * @brief Initialize and enable the Cortex-A9 Performance Monitor Unit.
- *        Enables PMCCNTR and resets the cycle counter.
+ * @brief Inicializa e habilita a PMU do Cortex-A9.
+ *        Habilita PMCCNTR e reinicia o contador de ciclos.
  */
 static inline void pmu_enable(void) {
-    /* PMCR: Enable all counters (bit 0) and reset cycle counter (bit 2) */
+    /* PMCR: habilita todos os contadores (bit 0) e zera o contador de ciclos (bit 2) */
     uint32_t pmcr_val = (1U << 0) | (1U << 2);
     __asm__ volatile("mcr p15, 0, %0, c9, c12, 0" :: "r"(pmcr_val));
 
-    /* PMCNTENSET: Specifically enable the cycle count register (bit 31) */
+    /* PMCNTENSET: habilita especificamente o registrador PMCCNTR (bit 31) */
     uint32_t enable_cc = (1U << 31);
     __asm__ volatile("mcr p15, 0, %0, c9, c12, 1" :: "r"(enable_cc));
 }
 
 /**
- * @brief Read the 32-bit Performance Monitor Cycle Counter (PMCCNTR).
- * @return Current 32-bit CPU cycle count.
+ * @brief Le o contador de ciclos de 32 bits da PMU (PMCCNTR) com barreiras ISB.
+ * @return Contagem atual de ciclos de CPU em 32 bits.
  */
 static inline uint32_t pmu_read_cycles(void) {
     uint32_t cycles;
@@ -101,8 +103,8 @@ static inline uint32_t pmu_read_cycles(void) {
 }
 
 /**
- * @brief Calibrate the overhead of calling pmu_read_cycles() back-to-back.
- * @return Average overhead in clock cycles.
+ * @brief Calibra a sobrecarga de duas chamadas consecutivas a pmu_read_cycles().
+ * @return Media da sobrecarga em ciclos de clock.
  */
 static uint32_t pmu_calibrate(void) {
     uint32_t t_start, t_end;
@@ -122,22 +124,24 @@ static uint32_t pmu_calibrate(void) {
     return (count > 0U) ? (sum / count) : 0U;
 }
 
-/* Device Configuration Interface (DevC) definitions for FPGA state audit */
+/* Definicoes da interface DEVCFG para auditoria do estado da FPGA (PL) */
 #define DEVCFG_BASEADDR          0xF8007000U
 #define DEVCFG_INT_STS_OFFSET    0x0CU
 #define DEVCFG_PCFG_DONE_MASK    (1U << 2)
 
+/** @brief Consulta DEVCFG.INT_STS[PCFG_DONE] antes de acessar perifericos na PL. */
 static inline bool is_pl_programmed(void) {
     uint32_t int_sts = Xil_In32(DEVCFG_BASEADDR + DEVCFG_INT_STS_OFFSET);
     return ((int_sts & DEVCFG_PCFG_DONE_MASK) != 0U);
 }
 
 /* ========================================================================= */
-/* Cryptographic Software Baseline Self-Test                                 */
+/* Autoteste da linha de base criptografica em software                      */
 /* ========================================================================= */
 
+/** @brief Valida o primeiro bloco NIST SP 800-38A F.5.1 usando aes128_ctr_crypt(). */
 static bool test_software_aes_ctr(void) {
-    /* NIST SP 800-38A Section F.5.1 Golden Vector (128-bit key) */
+    /* Vetor de referencia NIST SP 800-38A Secao F.5.1 (chave de 128 bits) */
     static const uint8_t key[16] = {
         0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
         0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c
@@ -171,7 +175,7 @@ static bool test_software_aes_ctr(void) {
 }
 
 /* ========================================================================= */
-/* Application Entry Point                                                   */
+/* Ponto de entrada da aplicacao bare-metal                                  */
 /* ========================================================================= */
 
 int main(void) {
@@ -181,44 +185,44 @@ int main(void) {
     xil_printf("  ARM Cortex-A9 Core 0 @ 650 MHz (Bare-Metal Standalone BSP)    \r\n");
     xil_printf("================================================================\r\n\r\n");
 
-    /* Initialize and calibrate ARM PMU */
+    /* Inicializa e calibra a PMU ARM */
     pmu_enable();
     uint32_t pmu_overhead = pmu_calibrate();
     pipeline_set_pmu_overhead(pmu_overhead);
     xil_printf("[PMU] Performance Monitor Unit initialized.\r\n");
     xil_printf("[PMU] Average PMCCNTR read overhead: %d CPU cycles\r\n\r\n", (int)pmu_overhead);
 
-    /* Check FPGA fabric state */
+    /* Verifica estado da logica programavel (PL) */
     if (is_pl_programmed()) {
         xil_printf("[DEVCFG] FPGA fabric (PL) is programmed (PCFG_DONE = 1).\r\n");
     } else {
         xil_printf("[DEVCFG] Note: FPGA fabric (PL) is not yet programmed.\r\n");
     }
 
-    /* Run baseline cryptographic software test */
+    /* Executa autoteste criptografico em software */
     test_software_aes_ctr();
 
-    /* Run Comprehensive Pure-Software Pipeline Test Suite */
+    /* Executa suite de verificacao do pipeline */
     test_sw_pipeline_run_all();
 
-    /* Initialize Compress-then-Encrypt Software Pipeline */
+    /* Inicializa o gerenciador do pipeline Compress-then-Encrypt */
     pipeline_init();
 
-    /* Execute Full 12-Combination Benchmark Sweep (256B, 512B, 1024B across all 4 scenarios) */
+    /* Executa varredura de benchmark de 12 combinacoes (3 perfis x 4 cenarios) */
     test_sw_pipeline_benchmark_sweep();
 
-    /* Initialize Autonomous ESP32 Trigger Line (PMOD JA Pin 1 -> ESP32 GPIO 32) */
+    /* Inicializa linha autonoma de disparo do ESP32 (PMOD JA Pino 1 -> ESP32 GPIO 32) */
     esp32_trigger_init();
     xil_printf("[TRIGGER] PS EMIO GPIO Initialized on PMOD JA Pin 1 (Package Pin Y18).\r\n");
     xil_printf("[TRIGGER] Connected to ESP32 GPIO 32 for automatic burst control.\r\n\r\n");
 
-    /* Active SPI Ingestion and Benchmark Loop */
+    /* Laco ativo de ingestao SPI e benchmark */
     xil_printf("================================================================\r\n");
     xil_printf("  [SPI_RX] Listening for incoming packets from ESP32 on J7...\r\n");
     xil_printf("  Pinout: SCLK=H15 (J7.3), MOSI=T12 (J7.4), MISO=W15 (J7.1), SS=F16 (J7.5)\r\n");
     xil_printf("================================================================\r\n\r\n");
 
-    /* Verify PL programming state before accessing AXI Quad SPI over M_AXI_GP0 */
+    /* Confirma PCFG_DONE=1 antes de acessar AXI Quad SPI via M_AXI_GP0 */
     if (!is_pl_programmed()) {
         xil_printf("[AXI_SPI] WARNING: PL bitstream is NOT loaded (PCFG_DONE=0).\r\n");
         xil_printf("[AXI_SPI] Cannot initialize AXI Quad SPI at 0x%08X without PL bitstream.\r\n",
@@ -230,15 +234,17 @@ int main(void) {
         xil_printf("[AXI_SPI] PL bitstream detected! Proceeding with initialization.\r\n");
     }
 
-    /* Initialize AXI Quad SPI in Slave Mode 0 */
+    /* Inicializa AXI Quad SPI em modo escravo Mode 0 */
     axi_spi_init(AXI_SPI_DEFAULT_BASEADDR);
     xil_printf("[AXI_SPI] AXI Quad SPI core at 0x%08X initialized in Slave Mode 0.\r\n",
                (unsigned int)AXI_SPI_DEFAULT_BASEADDR);
 
-    /* Trigger initial burst automatically (250 us pulse -> immediate RX entry) */
+    /* Dispara a primeira rajada automaticamente (pulso 250 us -> entrada imediata em RX) */
     xil_printf("[TRIGGER] Emitting initial active-low pulse (250 us) to ESP32 on PMOD JA1...\r\n");
     trigger_esp32_burst();
 
+    /* Invariante de bufferizacao de rajada: recebe os 30 quadros e prepara ACK sem imprimir
+     * ou rodar o benchmark durante o intervalo entre quadros, evitando perda na FIFO RX. */
     #define HIL_BURST_CAPACITY 30U
     typedef struct {
         uint16_t seq_id;
@@ -261,7 +267,7 @@ int main(void) {
             uint16_t rx_seq = ntohs(rx_frame.seq_id);
             uint16_t rx_len = ntohs(rx_frame.payload_len);
 
-            /* Stage ACK (0x81) immediately (< 50 us) and buffer frame for zero-drop burst RX */
+            /* Carrega ACK (0x81) imediatamente (< 50 us) e armazena o quadro em RAM */
             axi_spi_stage_ack(AXI_SPI_DEFAULT_BASEADDR, rx_seq, 0x00U);
 
             if (rx_len > 0U && rx_len <= SPI_MAX_PAYLOAD_LEN && burst_count < HIL_BURST_CAPACITY) {
@@ -303,7 +309,7 @@ int main(void) {
                        (unsigned int)metrics.total_packets_received);
         }
 
-        /* Evaluate complete 30-frame burst (or flush partial burst after idle gap) offline */
+        /* Avalia a rajada completa de 30 quadros (ou parcial apos intervalo ocioso) fora da janela SPI */
         if (burst_count >= HIL_BURST_CAPACITY || (burst_count > 0U && burst_idle_ticks >= 40U)) {
             xil_printf("[BURST] Captured %u/%u frames (CRC Err: %u | Frame Err: %u | Len Err: %u). Running 4-scenario eval...\r\n",
                        (unsigned int)burst_count,
@@ -348,7 +354,7 @@ int main(void) {
                        (unsigned int)metrics.frame_errors,
                        (unsigned int)metrics.len_errors);
 
-            /* Trigger next burst while idle */
+            /* Dispara a proxima rajada enquanto o enlace estiver ocioso */
             xil_printf("[CORA_Z7] Triggering burst on ESP32 via PMOD JA1...\r\n");
             trigger_esp32_burst();
         }

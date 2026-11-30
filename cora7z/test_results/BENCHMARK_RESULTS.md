@@ -1,85 +1,85 @@
-# Benchmark Test Methodology, Empirical Results & Engineering Findings (ADR-020)
+# Metodologia de Benchmark, Resultados Empíricos e Achados de Engenharia (ADR-020)
 
-**Target Platform:** Digilent Cora Z7-10 (`XC7Z010-1CLG400C`: ARM Cortex-A9 PS @ `650 MHz`, Artix-7 PL @ `100 MHz`)  
-**Data Injector:** ESP32-WROOM (`240 MHz`, ESP-IDF v6.1, VSPI Master Mode 0 @ `2 MHz`)  
-**Dataset & Framing:** ADR-020 fixed `1024 B` Telemetry Payload (`64 × 16 B` records, `1035 B` wire frame, `--seed 42`)  
-**Captured Trace:** [`latest_uart.log`](latest_uart.log) (`2 × 30/30` zero-drop bursts, `N = 20` per profile, `Seq 6840..6899`)  
-**Consolidated Matrix:** [`benchmark_matrix_consolidated.csv`](benchmark_matrix_consolidated.csv) & [`Matriz_de_Testes_e_Métricas.csv`](../../../utils/plan/Matriz_de_Testes_e_Métricas.csv)
-
----
-
-## 1. Executive Summary (Key Presentation Takeaways)
-
-1. **Optimal Operating Point — Scenario 3 (Hybrid: `SW LZSS + PL AES-128-CTR`):** Offloading only AES-128-CTR to the Artix-7 PL (`668–1,679` cycles @ `100 MHz`, i.e., `6.68–16.79 us`) consistently outperforms pure-software execution across all entropy regimes, delivering **`1.24x` (`Quiescent`)**, **`1.19x` (`Dynamic`)**, and **`1.17x` (`Chaotic`)** end-to-end speedups (`14.5%–19.2%` CPU cycle reduction).
-2. **Architectural Risk R9 Empirically Confirmed (`PL LZSS` vs. `PS LZSS`):** Executing sliding-window LZSS sequentially over Dual-Port BRAM at `100 MHz` (`201k–745k` PL cycles) plus `50 MHz` `M_AXI_GP0` BRAM transfer/polling overhead is **`~1.58x` slower** than Cortex-A9 L1-cached SW execution at `650 MHz` (`Scenario 2: 0.63x`, `Scenario 4: 0.69x–0.72x`).
-3. **Data Entropy Strongly Governs Both Compression & Pipeline Cost:** Across identical `1024 B` payloads, LZSS produces **`+55.74%` space savings** on `Quiescent` (`453.2 B`), **`+2.54%`** on `Dynamic` (`998.0 B`), and **`-12.64%` expansion** on `Chaotic` (`1153.4 B`, bounded safely inside the `2048 B` BRAM aperture).
-4. **Zero-Drop Real-Time HIL Validation:** Decoupling SPI RX ingestion (`< 50 us` ACK staging + 30-frame RAM burst buffering + `250 us` `PMOD JA1` trigger pulse) eliminated the `40%` intra-burst frame drops caused by synchronous multi-scenario profiling, achieving **`60/60` frames (`0` CRC errors, `0` frame errors, `0` length errors, `100%` bit-exact Case 1–4 parity & loopback)**.
+**Plataforma Alvo:** Digilent Cora Z7-10 (`XC7Z010-1CLG400C`: ARM Cortex-A9 PS a `650 MHz`, Artix-7 PL a `100 MHz`)  
+**Injetor de Dados:** ESP32-WROOM (`240 MHz`, ESP-IDF v6.1, VSPI Master Modo 0 a `2 MHz`)  
+**Conjunto de Dados e Enquadramento:** Carga útil fixa de `1024 B` conforme ADR-020 (`64 × 16 B` registros, quadro físico de `1035 B`, `--seed 42`)  
+**Rastro Capturado:** [`latest_uart.log`](latest_uart.log) (`2 × 30/30` rajadas sem perdas, `N = 20` por perfil, `Seq 6840..6899`)  
+**Matriz Consolidada:** [`benchmark_matrix_consolidated.csv`](benchmark_matrix_consolidated.csv) e [`Matriz_de_Testes_e_Métricas.csv`](../../utils/plan/Matriz_de_Testes_e_Métricas.csv)
 
 ---
 
-## 2. Test Methodology & Experimental Setup
+## 1. Sumário Executivo (Principais Conclusões)
 
-### 2.1 Physical Testbed & Interconnect Topology
+1. **Ponto Ótimo de Operação: Cenário 3 (Híbrido `SW LZSS + PL AES-128-CTR`):** O descarregamento apenas da cifragem AES-128-CTR para a lógica programável (PL) Artix-7 (`668 a 1,679` ciclos a `100 MHz`, equivalente a `6.68 a 16.79 us`) supera consistentemente a execução pura em software em todos os regimes de entropia, entregando acelerações ponta a ponta de **`1.24x` (`Quiescent`)**, **`1.19x` (`Dynamic`)** e **`1.17x` (`Chaotic`)** (redução de `14.5% a 19.2%` nos ciclos de CPU).
+2. **Risco Arquitetural R9 Confirmado Empiricamente (`PL LZSS` vs. `PS LZSS`):** A execução sequencial da busca em janela deslizante LZSS sobre Block RAM (BRAM) Dual-Port a `100 MHz` (`201k a 745k` ciclos na PL), somada à sobrecarga de transferência MMIO e polling via `M_AXI_GP0` a `50 MHz`, é **`~1.58x` mais lenta** do que a execução em software na cache L1 do Cortex-A9 a `650 MHz` (`Cenário 2: 0.63x`, `Cenário 4: 0.69x a 0.72x`).
+3. **A Entropia dos Dados Governa Compressão e Custo do Pipeline:** Em cargas úteis idênticas de `1024 B`, o algoritmo LZSS produz **`+55.74%` de economia de espaço** em `Quiescent` (`453.2 B`), **`+2.54%`** em `Dynamic` (`998.0 B`) e **`-12.64%` de expansão** em `Chaotic` (`1153.4 B`, contida com margem dentro da janela de `2048 B` da BRAM).
+4. **Validação HIL em Tempo Real Sem Perdas:** O desacoplamento da recepção SPI (`< 50 us` de preparação de ACK, buffer de 30 quadros em RAM e pulso de disparo de `250 us` em `PMOD JA1`) eliminou as perdas de `40%` dentro da rajada causadas pelo perfilamento síncrono de múltiplos cenários, alcançando **`60/60` quadros (`0` erros de CRC, `0` erros de quadro, `0` erros de comprimento e `100%` de paridade bit a bit nos Casos 1 a 4 e no loopback reverso)**.
 
-| Signal / Rail | ESP32 Pin | Cora Z7 Pin / Header | Clock / Electrical Domain | Role |
+---
+
+## 2. Metodologia de Teste e Configuração Experimental
+
+### 2.1 Bancada Física e Topologia de Interconexão
+
+| Sinal / Barramento | Pino ESP32 | Pino / Conector Cora Z7 | Domínio Elétrico / Clock | Papel |
 | :--- | :--- | :--- | :--- | :--- |
-| **VSPI SCLK** | `GPIO 18` | `H15` (`J7.3`) | `2 MHz` SPI Mode 0 (`3.3 V`) | Master-driven serial clock (`CPOL=0, CPHA=0`) |
-| **VSPI MOSI** | `GPIO 23` | `T12` (`J7.4`) | `2 MHz` (`3.3 V`) | Telemetry frames (`1035 B`) ESP32 -> Zynq `axi_quad_spi_0` |
-| **VSPI MISO** | `GPIO 19` | `W15` (`J7.1`) | `2 MHz` (`3.3 V`) | Staged `0x81` ACK packets (`15 B`) Zynq -> ESP32 |
-| **VSPI CS0** | `GPIO 5` | `F16` (`J7.5`) | `2 MHz` Active-Low | Hardware chip select |
-| **Burst Trigger** | `GPIO 32` | `Y18` (`PMOD JA1`) | EMIO GPIO Bank 2.0 (`3.3 V`) | `250 us` active-low pulse (`GPIO_INTR_NEGEDGE`, `50 ms` lockout) |
+| **VSPI SCLK** | `GPIO 18` | `H15` (`J7.3`) | `2 MHz` SPI Modo 0 (`3.3 V`) | Clock serial gerado pelo mestre (`CPOL=0, CPHA=0`) |
+| **VSPI MOSI** | `GPIO 23` | `T12` (`J7.4`) | `2 MHz` (`3.3 V`) | Quadros de telemetria (`1035 B`) do ESP32 para `axi_quad_spi_0` no Zynq |
+| **VSPI MISO** | `GPIO 19` | `W15` (`J7.1`) | `2 MHz` (`3.3 V`) | Pacotes ACK `0x81` preparados (`15 B`) do Zynq para o ESP32 |
+| **VSPI CS0** | `GPIO 5` | `F16` (`J7.5`) | `2 MHz` Ativo em Nível Baixo | Seleção de escravo por hardware |
+| **Burst Trigger** | `GPIO 32` | `Y18` (`PMOD JA1`) | EMIO GPIO Bank 2.0 (`3.3 V`) | Pulso ativo em nível baixo de `250 us` (`GPIO_INTR_NEGEDGE`, bloqueio de `50 ms`) |
 
-- **PS Domain (`XPAR_CPU_CORE_CLOCK_FREQ_HZ`):** ARM Cortex-A9 Core 0 @ **`650 MHz`**, bare-metal C11 (`-Wall -Wextra -Werror`, zero heap allocation, DDR3 `512 MB`).
-- **AXI Interconnect (`FCLK_CLK0`):** `M_AXI_GP0` @ **`50 MHz`** bridging PS to `axi_quad_spi_0` (`0x41E00000`, `256 B` FIFO), `axi_bram_ctrl` Port A windows, and accelerator CSRs (`0x43C00000`, `0x43C10000`).
-- **PL Accelerator Domain (`FCLK_CLK1`):** `lzss_accel_0` and `aes_accel_0` running @ **`100 MHz`**, decoupled via four `8 KB` True Dual-Port BRAMs (`bmg_*`, `2048 B` active payload capacity per aperture, ADR-012) to eliminate variable-length AXI DMA S2MM stalls.
+- **Domínio PS (`XPAR_CPU_CORE_CLOCK_FREQ_HZ`):** ARM Cortex-A9 Core 0 a **`650 MHz`**, firmware C11 bare-metal (`-Wall -Wextra -Werror`, sem alocação dinâmica em heap, `512 MB` DDR3).
+- **Interconexão AXI (`FCLK_CLK0`):** `M_AXI_GP0` a **`50 MHz`** conectando o PS ao `axi_quad_spi_0` (`0x41E00000`, FIFO de `256 B`), às janelas Porta A dos `axi_bram_ctrl` e aos registradores CSR (Control and Status Registers) dos aceleradores (`0x43C00000`, `0x43C10000`).
+- **Domínio dos Aceleradores na PL (`FCLK_CLK1`):** `lzss_accel_0` e `aes_accel_0` operando a **`100 MHz`**, desacoplados por quatro BRAMs True Dual-Port de `8 KB` (`bmg_*`, capacidade ativa de `2048 B` por abertura conforme ADR-012) para evitar travamentos do canal S2MM do AXI DMA com saídas de comprimento variável.
 
-### 2.2 Standardized ADR-020 Synthetic Workload (`seed=42`)
+### 2.2 Carga de Trabalho Sintética Padronizada ADR-020 (`seed=42`)
 
-Each SPI burst transmits **30 sequential `TelemetryFrame`s** (`10` per Entropy Profile, `30 ms` inter-frame gap, `~35.2 ms` period):
-- **Frame Format (`1035 B`):** `[0] Preamble 0xA5` | `[1] Type 0x02` | `[2..3] BE16 seq_id` | `[4..5] BE16 payload_len (1024)` | `[6..7] reserved_align (0x0000)` | `[8..1031] Payload (1024 B)` | `[1032..1033] BE16 CRC-16-CCITT (0x1021)` | `[1034] EOF 0x5A`.
-- **Payload Structure:** `64 × 16 B` little-endian `TelemetryRecord`s (`timestamp_ms`, `temp_c_x100`, `vib_x/y/z`, `vcc_mv`, `status_flags`):
-  1. **`Quiescent`** (`seq % 30 = 0..9`): Steady-state baseline (`±1` LSB jitter, constant flags) — tests high dictionary redundancy.
-  2. **`Dynamic`** (`seq % 30 = 10..19`): Multi-frequency sinusoidal vibration + thermal ramps + voltage droop — tests moderate redundancy.
-  3. **`Chaotic`** (`seq % 30 = 20..29`): Wide-range uniform transients across all sensor fields — stresses worst-case incompressible LZSS expansion.
+Cada rajada SPI transmite **30 `TelemetryFrame`s sequenciais** (`10` por Perfil de Entropia, intervalo de `30 ms` entre quadros, período aproximado de `35.2 ms`):
+- **Formato do Quadro (`1035 B`):** `[0] Preâmbulo 0xA5` | `[1] Tipo 0x02` | `[2..3] BE16 seq_id` | `[4..5] BE16 payload_len (1024)` | `[6..7] reserved_align (0x0000)` | `[8..1031] Carga Útil (1024 B)` | `[1032..1033] BE16 CRC-16-CCITT (0x1021)` | `[1034] EOF 0x5A`.
+- **Estrutura da Carga Útil:** `64 × 16 B` `TelemetryRecord`s little-endian (`timestamp_ms`, `temp_c_x100`, `vib_x/y/z`, `vcc_mv`, `status_flags`):
+  1. **`Quiescent`** (`seq % 30 = 0..9`): linha de base estacionária (jitter de `±1` LSB, flags constantes) para avaliar alta redundância de dicionário.
+  2. **`Dynamic`** (`seq % 30 = 10..19`): vibração senoidal multifrequência, rampas térmicas e variação de tensão para avaliar redundância moderada.
+  3. **`Chaotic`** (`seq % 30 = 20..29`): transientes uniformes de ampla faixa em todos os campos de sensor para estressar o pior caso de expansão do LZSS.
 
-### 2.3 Four Execution Scenarios & Verification Invariants
+### 2.3 Quatro Cenários de Execução e Invariantes de Verificação
 
-| Scenario | Compression Stage | Cipher Stage | Verification Requirement |
+| Cenário | Estágio de Compressão | Estágio de Cifragem | Requisito de Verificação |
 | :--- | :--- | :--- | :--- |
-| **Scenario 1: SW Puro (`C1`)** | SW LZSS (`window=256, max_match=258`) | SW AES-128-CTR (`aes_ctr.c`) | NIST F.5.1 + reverse loopback (`pipeline_reverse_frame == raw_in`) |
-| **Scenario 2: Offload Compressão (`C2`)** | PL `lzss_accel` (`window=256, lookahead=16`) | SW AES-128-CTR | Output valid Heatshrink stream + `C2` equals `C4` ciphertext after AES |
-| **Scenario 3: Offload Cifragem (`C3`)** | SW LZSS | PL `aes_accel` (`0x43C10000`) | Bit-exact ciphertext equality with baseline (`Case 3 == Case 1`) |
-| **Scenario 4: Aceleração HW Total (`C4`)** | PL `lzss_accel` (`0x43C00000`) | PL `aes_accel` (`0x43C10000`) | Bit-exact `Case 4 == Case 2` + full reverse decrypt/decompress == `raw_in` |
+| **Cenário 1: SW Puro (`C1`)** | SW LZSS (`window=256, max_match=258`) | SW AES-128-CTR (`aes_ctr.c`) | Vetor NIST F.5.1 e loopback reverso (`pipeline_reverse_frame == raw_in`) |
+| **Cenário 2: Offload Compressão (`C2`)** | PL `lzss_accel` (`window=256, lookahead=16`) | SW AES-128-CTR | Fluxo Heatshrink válido e texto cifrado `C2` igual a `C4` após AES |
+| **Cenário 3: Offload Cifragem (`C3`)** | SW LZSS | PL `aes_accel` (`0x43C10000`) | Igualdade bit a bit do texto cifrado com a linha de base (`Case 3 == Case 1`) |
+| **Cenário 4: Aceleração HW Total (`C4`)** | PL `lzss_accel` (`0x43C00000`) | PL `aes_accel` (`0x43C10000`) | Igualdade bit a bit `Case 4 == Case 2` e decifragem/descompressão reversa igual a `raw_in` |
 
-*Dynamic Per-Frame Keystream Uniqueness:* Each frame derives `IV = [0xf0..0xf9 (10 B) || BE16(seq_id) (2 B) || 0x00000001 (4 B)]` paired with the NIST 128-bit test key (`2b7e1516...09cf4f3c`).
+*Unicidade Dinâmica de Keystream por Quadro:* cada quadro deriva `IV = [0xf0..0xf9 (10 B) || BE16(seq_id) (2 B) || 0x00000001 (4 B)]` combinado à chave de teste NIST de 128 bits (`2b7e1516...09cf4f3c`).
 
-### 2.4 Instrumentation & Zero-Drop Burst Protocol
+### 2.4 Instrumentação e Protocolo de Rajada Sem Perdas
 
-- **PMU Calibration (`main.c`):** `PMCCNTR` read overhead is calibrated at boot (**`28` CPU cycles**) and subtracted cleanly from both `comp_cycles` and `crypt_cycles` inside `calc_calibrated_cycles()` (`pipeline_mgr.c`).
-- **Metric Equations (`N = 20` balanced samples per profile, excluding cold-cache startup `[VERIFY]` lines):**
+- **Calibração da PMU (`main.c`):** a sobrecarga de leitura de `PMCCNTR` é calibrada na inicialização (**`28` ciclos de CPU**) e subtraída de `comp_cycles` e `crypt_cycles` dentro de `calc_calibrated_cycles()` (`pipeline_mgr.c`).
+- **Equações das Métricas (`N = 20` amostras balanceadas por perfil, excluindo as linhas iniciais de cache frio `[VERIFY]`):**
   - $\text{Latency (ms)} = \frac{\overline{C_{\text{PMU}}}}{650{,}000}$
   - $\text{Compression Ratio (Space Savings \%)} = \left(1 - \frac{L_{\text{comp}}}{1024}\right) \times 100\%$
-  - $\text{Throughput (MiB/s)} = \frac{1024 / 1048576}{\text{Latency (ms)} / 1000}$ (note: $1\text{ MiB/s} = 1.048576\text{ MB/s}$)
+  - $\text{Throughput (MiB/s)} = \frac{1024 / 1048576}{\text{Latency (ms)} / 1000}$ (onde $1\text{ MiB/s} = 1.048576\text{ MB/s}$)
   - $\text{Speedup vs. C1} = \frac{\overline{C_{\text{PMU, C1}}}}{\overline{C_{\text{PMU, Ck}}}}$
-- **Zero-Drop Burst Capture Protocol:** Synchronous per-frame 4-scenario evaluation + UART prints take `~23–73 ms/frame`, originally dropping Frame 0 (during a `30 ms` trigger sleep) and creating `stride=2` (`Dynamic`) / `stride=3` (`Chaotic`) losses against the `35.2 ms` ESP32 frame period. Switching to a **`250 us` JA1 pulse** and **offline 30-frame static burst buffering (`s_burst_buf[30]`)** with immediate ACK staging eliminated all packet drops and removed the prior sampling bias (`0.00 B` bias vs. `g_telemetry_dataset`).
+- **Protocolo de Captura Sem Perdas:** a avaliação síncrona dos 4 cenários com impressão UART consumia `~23 a 73 ms/quadro`, descartando originalmente o Quadro 0 durante o atraso de `30 ms` do disparo e causando perdas com passo `stride=2` (`Dynamic`) e `stride=3` (`Chaotic`) frente ao período de `35.2 ms` do ESP32. A adoção de um **pulso JA1 de `250 us`** e do **armazenamento estático offline de 30 quadros (`s_burst_buf[30]`)** com preparação imediata de ACK eliminou todas as perdas de pacotes e removeu o viés amostral anterior (`0.00 B` de viés frente a `g_telemetry_dataset`).
 
 ---
 
-## 3. Empirical Results (`N = 20` Balanced per Entropy Profile)
+## 3. Resultados Empíricos (`N = 20` Balanceado por Perfil de Entropia)
 
-### 3.1 Compression Fidelity & Output Bounds (`1024 B` Input)
+### 3.1 Fidelidade de Compressão e Limites de Saída (Entrada de `1024 B`)
 
-| Entropy Profile | Raw Payload | Min / Max Compressed | Mean ± Std (Bytes) | Space Savings CR (%) | Max Match (`30` frames) | `mod 4` Tails Tested | BRAM Headroom (`2048 B`) |
+| Perfil de Entropia | Carga Bruta | Mín / Máx Comprimido | Média ± Desvio (Bytes) | Economia de Espaço CR (%) | Maior Casamento (`30` quadros) | Caudas `mod 4` Testadas | Folga na BRAM (`2048 B`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **Quiescent** | 1024 B | `440 – 469 B` | `453.20 ± 8.58 B` | **`+55.74%`** (`+54.2%`..`+57.0%`) | `15 B` (`<= 16 B`) | `{0, 1, 2, 3}` | `1,579 B` |
 | **Dynamic** | 1024 B | `994 – 1005 B` | `998.00 ± 3.24 B` | **`+2.54%`** (`+1.9%`..`+2.9%`) | `5 B` (`<= 16 B`) | `{0, 1, 2, 3}` | `1,043 B` |
 | **Chaotic** | 1024 B | `1152 – 1154 B` | `1153.40 ± 0.68 B` | **`-12.64%`** (`-12.7%`..`-12.5%`) | `3 B` (`<= 16 B`) | `{0, 1, 2}` | `894 B` |
 
-> Every frame in the 30-frame dataset had max match length `<= 15 B <= c_max_lookahead (16 B)`, making SW (`LZSS_MAX_MATCH=258`) and PL (`c_max_lookahead=16`) bit-for-bit identical across all `60/60` HIL runs.
+> Todos os quadros do conjunto de 30 quadros apresentaram comprimento máximo de casamento `<= 15 B <= c_max_lookahead (16 B)`, tornando as saídas de SW (`LZSS_MAX_MATCH=258`) e PL (`c_max_lookahead=16`) idênticas bit a bit em todas as `60/60` execuções HIL.
 
-### 3.2 Complete 12-Cell Execution Performance Matrix (`650 MHz` PS / `100 MHz` PL)
+### 3.2 Matriz Completa de Desempenho de 12 Células (`650 MHz` PS / `100 MHz` PL)
 
-| Scenario | Entropy Profile | N | PMU Cycles (Mean ± Std) | PMU Min – Max | Latency (ms) | PL Cycles (Mean) | CR (%) | Throughput (MiB/s / MB/s) | Speedup vs. C1 |
+| Cenário | Perfil de Entropia | N | Ciclos PMU (Média ± Desvio) | PMU Mín – Máx | Latência (ms) | Ciclos PL (Média) | CR (%) | Vazão (MiB/s / MB/s) | Speedup vs. C1 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **C1: SW/SW** | Quiescent | 20 | `2,467,688 ± 57,741` | `2,378,362 – 2,561,513` | `3.796` | `0` | `+55.7%` | `0.257 / 0.270` | `1.000x` |
 | **C1: SW/SW** | Dynamic | 20 | `6,621,969 ± 20,324` | `6,591,574 – 6,663,222` | `10.188` | `0` | `+2.5%` | `0.096 / 0.101` | `1.000x` |
@@ -94,61 +94,61 @@ Each SPI burst transmits **30 sequential `TelemetryFrame`s** (`10` per Entropy P
 | **C4: HW/HW** | Dynamic | 20 | `9,427,015 ± 37,116` | `9,377,983 – 9,505,186` | `14.503` | `575,075` | `+2.5%` | `0.067 / 0.071` | `0.702x` |
 | **C4: HW/HW** | Chaotic | 20 | `12,150,877 ± 17,163` | `12,117,371 – 12,172,667` | `18.694` | `746,340` | `-12.6%` | `0.052 / 0.055` | `0.691x` |
 
-### 3.3 PL Hardware Cycle Models & Stage Breakdown (`TEST 4/5`)
+### 3.3 Modelos de Ciclos na PL e Decomposição por Estágio (`TEST 4/5`)
 
-- **PL AES-128-CTR (`aes_accel`):** Deterministic exact closed-form execution latency matching hardware to the single cycle:
+- **PL AES-128-CTR (`aes_accel`):** latência determinística exata em forma fechada correspondendo ao hardware ao nível de ciclo único:
   $$C_{\text{PL, AES}}(N) = 10 + 11 \cdot \left\lceil \frac{N}{16} \right\rceil + 3 \cdot \left\lceil \frac{N}{4} \right\rceil$$
-  Observed means: **`667.6` cyc (`6.68 us`)** on Quiescent, **`1,452.4` cyc (`14.52 us`)** on Dynamic, **`1,678.6` cyc (`16.79 us`)** on Chaotic (`1154 B` -> `1,680` cyc).
-- **PL LZSS (`lzss_accel`):** `200,971.7 ± 5,363.4` cyc (`2.010 ms`, `193,192–211,667`) on Quiescent; `573,622.4 ± 2,298.2` cyc (`5.736 ms`, `570,538–578,440`) on Dynamic; `744,661.4 ± 1,081.8` cyc (`7.447 ms`, `742,593–746,048`) on Chaotic.
-- **Stage Isolation (`TEST 4/5`, `Quiescent` frame 0 -> `447 B` in Scenario 4):** Compression stage took **`3,477,406` CPU cycles (`5.350 ms`)** while encryption stage took **`117,575` CPU cycles (`0.181 ms`)** (`211,667` vs. `654` PL cycles), confirming that compression dominates `> 96%` of total pipeline latency.
+  Médias observadas: **`667.6` ciclos (`6.68 us`)** em Quiescent, **`1,452.4` ciclos (`14.52 us`)** em Dynamic e **`1,678.6` ciclos (`16.79 us`)** em Chaotic (`1154 B` -> `1,680` ciclos).
+- **PL LZSS (`lzss_accel`):** `200,971.7 ± 5,363.4` ciclos (`2.010 ms`, `193,192 a 211,667`) em Quiescent, `573,622.4 ± 2,298.2` ciclos (`5.736 ms`, `570,538 a 578,440`) em Dynamic e `744,661.4 ± 1,081.8` ciclos (`7.447 ms`, `742,593 a 746,048`) em Chaotic.
+- **Isolamento por Estágio (`TEST 4/5`, quadro 0 de `Quiescent` -> `447 B` no Cenário 4):** o estágio de compressão consumiu **`3,477,406` ciclos de CPU (`5.350 ms`)**, enquanto o estágio de cifragem consumiu **`117,575` ciclos de CPU (`0.181 ms`)** (`211,667` vs. `654` ciclos na PL), confirmando que a compressão domina `> 96%` da latência total do pipeline.
 
-### 3.4 FPGA Resource Utilization & Timing Closure (`XC7Z010-1CLG400C`)
+### 3.4 Utilização de Recursos na FPGA e Fechamento Temporal (`XC7Z010-1CLG400C`)
 
-From Vivado post-implementation [`utilization.rpt`](../hw/vivado/utilization.rpt), [`timing_summary.rpt`](../hw/vivado/timing_summary.rpt), and per-IP out-of-context synthesis runs:
+Extraído dos relatórios pós-implementação do Vivado [`utilization.rpt`](../app/hw/vivado/utilization.rpt), [`timing_summary.rpt`](../app/hw/vivado/timing_summary.rpt) e das sínteses out-of-context (OOC) por IP:
 
-| Scope / IP Block | Slice LUTs (% / 17,600) | Flip-Flops (% / 35,200) | BRAM Tiles (% / 60) | DSP48E1 (% / 80) | Timing (`WNS` / `WHS`) |
+| Escopo / Bloco IP | Slice LUTs (% / 17,600) | Flip-Flops (% / 35,200) | Blocos BRAM (% / 60) | DSP48E1 (% / 80) | Temporização (`WNS` / `WHS`) |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| **Full Routed System (`soc_final_bd_1_wrapper`)** | **8,810 (50.06%)** | **12,048 (34.23%)** | **9 (15.00%)** | **0 (0.00%)** | `clk_fpga_1 (100M): +0.551 ns / +0.008 ns`<br>`clk_fpga_0 (50M): +8.299 ns / +0.024 ns` |
-| `aes_accel_0` (OOC synth) | 2,764 (15.70%) | 2,274 (6.46%) | 0 (0.00%) | 0 | `0` Latches |
-| `lzss_accel_0` (OOC synth) | 667 (3.79%) | 457 (1.30%) | 0 (0.00%) | 0 | `0` Latches |
-| `axi_quad_spi_0` (OOC synth) | 558 (3.17%) | 857 (2.43%) | 1 (1.67%) | 0 | `256 B` FIFO |
-| `bmg_*` (`4 × 8 KB` Dual-Port BRAM) | `4 × 10 = 40` | `4 × 12 = 48` | `4 × 2 = 8` (13.33%) | 0 | `8 RAMB36E1 + 2 RAMB18E1` total in chip |
-| `axi_bram_ctrl_*` (`4×`) + `axi_periph` (`xbar/cc/pc`) | Remainder (~4,781) | Remainder (~8,412) | 0 | 0 | `0` Failing Endpoints (`33,838` checked) |
+| **Sistema Completo Roteado (`soc_final_bd_1_wrapper`)** | **8,810 (50.06%)** | **12,048 (34.23%)** | **9 (15.00%)** | **0 (0.00%)** | `clk_fpga_1 (100M): +0.551 ns / +0.008 ns`<br>`clk_fpga_0 (50M): +8.299 ns / +0.024 ns` |
+| `aes_accel_0` (síntese OOC) | 2,764 (15.70%) | 2,274 (6.46%) | 0 (0.00%) | 0 | `0` Latches |
+| `lzss_accel_0` (síntese OOC) | 667 (3.79%) | 457 (1.30%) | 0 (0.00%) | 0 | `0` Latches |
+| `axi_quad_spi_0` (síntese OOC) | 558 (3.17%) | 857 (2.43%) | 1 (1.67%) | 0 | FIFO de `256 B` |
+| `bmg_*` (`4 × 8 KB` Dual-Port BRAM) | `4 × 10 = 40` | `4 × 12 = 48` | `4 × 2 = 8` (13.33%) | 0 | `8 RAMB36E1 + 2 RAMB18E1` no chip |
+| `axi_bram_ctrl_*` (`4×`) + `axi_periph` (`xbar/cc/pc`) | Restante (~4,781) | Restante (~8,412) | 0 | 0 | `0` endpoints reprovados (`33,838` verificados) |
 
 ---
 
-## 4. Deep-Dive Findings & Trade-Off Analysis
+## 4. Análise Detalhada e Compromissos Arquiteturais
 
-1. **Why Hybrid `SW + PL AES` Beats Pure SW (`1.17x–1.24x`), Yet Stops Below Theoretical Max:**
-   - Software AES-CTR requires ~`590k–1,330k` CPU cycles (`~0.91–2.05 ms`), whereas PL `aes_accel` computes the entire `1154 B` keystream XOR in only `1,680` cycles (`16.79 us`) -> saving `474k–1,215k` CPU cycles net (`14.5%–19.2%`).
-   - Remaining CPU time in Stage 2 (`117,575` cycles = `0.181 ms` on `447 B`) is dominated by single-word MMIO transfers over the `50 MHz` `M_AXI_GP0` interconnect (`13` CPU clocks per `50 MHz` AXI cycle + `axi_clock_converter` latency) and CSR polling. Moving to `AXI4-Stream` + `AXI DMA` on `S_AXI_HP0` would cut that copy overhead sharply for larger payloads.
-2. **Why PL LZSS Underperformed PS Software (Architectural Risk R9):**
-   - `lzss_accel.vhdl` scans up to `256` dictionary positions sequentially through a single synchronous BRAM Port B read port (`3` PL clock cycles/byte comparison + `48`-cycle `lookahead_r` reload after every emitted token) at `100 MHz`.
-   - Meanwhile, the Cortex-A9 runs at `650 MHz` (`6.5x` faster clock) directly out of its `32 KB` L1 data cache with zero MMIO wait states.
-   - Furthermore, the measured `ΔCPU / ΔPL` ratio (~`15.5–15.7x` vs. nominal `6.5x`) shows heavy synchronous MMIO polling/copy cost over the `50 MHz -> 100 MHz` clock-crossing AXI bridge.
-   - **Actionable RTL Redesign Path (Future Work):** Parallelizing comparison via a banked CAM or hash-chain table, maintaining `lookahead_r` as a shift register (eliminating the `48`-cycle reload), and streaming over `HP0` DMA would invert Risk R9.
-3. **Worst-Case Expansion (`Chaotic`: `+130 B` -> `1154 B`) & System Sizing:**
-   - Without compression bypass, incompressible sensor bursts incur `12.64%` bandwidth expansion (`128` flag bytes + `2 B` header) plus `~12.9–20.6 ms` total latency (`12.9 ms` even in C1 vs `0.21 ms` AES-only in C3). An adaptive compressibility gate (bypassing LZSS when entropy is high) would improve worst-case Chaotic latency and bandwidth.
-
----
-
-## 5. Supporting Static & Simulation Verification Ledger
-
-All automated verification suites ran cleanly on the final committed state (`main`):
-- **VUnit + GHDL RTL Simulations (`make -C cora7z/app/hw test`):** **`12 / 12` PASS** (`tb_lzss_accel` `7/7` including `1024 B` `Quiescent/Dynamic/Chaotic` golden checks; `tb_aes_accel` `5/5` including NIST SP 800-38A, `1024 B` 64-block, and `1154 B` `bram_out_we="0011"` tail protection).
-- **Host C11 Hardware-Mock Suite (`make -C cora7z/app/sw/test clean run`):** **PASS** (`-std=c11 -Wall -Wextra -Werror`, all 30 Embedded Dataset frames, wire-level `1035 B` `TelemetryFrame` + `15 B` ACK + `-4` oversized length guard).
-- **ESP32 Python Generator Tests (`esp32/scripts` `unittest`):** **`7 / 7` PASS**.
-- **Toolchain & Governance Gates:** `c-lint.sh` (`17` files), `vhdl-lint.sh` (`2` files), `vitis-gate.sh`, `bench-sanity.py` (`12` rows), `plan-sync.py check`, `deliverable-audit.sh`, and `memory-check.py` — **ALL PASS**.
+1. **Por que o Híbrido `SW + PL AES` Supera o Software Puro (`1.17x a 1.24x`), Mas Fica Abaixo do Máximo Teórico:**
+   - A execução em software do AES-CTR consome aproximadamente `590k a 1,330k` ciclos de CPU (`~0.91 a 2.05 ms`), enquanto o núcleo `aes_accel` na PL calcula todo o XOR de keystream de `1154 B` em apenas `1,680` ciclos (`16.79 us`), economizando `474k a 1,215k` ciclos líquidos de CPU (`14.5% a 19.2%`).
+   - O tempo restante de CPU no Estágio 2 (`117,575` ciclos = `0.181 ms` em `447 B`) decorre das transferências MMIO palavra por palavra sobre a interconexão `M_AXI_GP0` a `50 MHz` (`13` clocks de CPU por ciclo AXI de `50 MHz`, além da latência de `axi_clock_converter`) e do polling de CSR. Migrar para `AXI4-Stream` com `AXI DMA` em `S_AXI_HP0` reduziria drasticamente essa sobrecarga de cópia em cargas maiores.
+2. **Por que o PL LZSS Ficou Abaixo do Software no PS (Risco Arquitetural R9):**
+   - O módulo `lzss_accel.vhdl` varre até `256` posições do dicionário sequencialmente por meio de uma única porta síncrona de leitura na Porta B da BRAM (`3` ciclos de clock da PL por comparação de byte e recarga de `48` ciclos de `lookahead_r` após cada token emitido) a `100 MHz`.
+   - Enquanto isso, o Cortex-A9 opera a `650 MHz` (clock `6.5x` maior) diretamente sobre sua cache de dados L1 de `32 KB`, sem estados de espera MMIO.
+   - A razão medida `ΔCPU / ΔPL` (`~15.5x a 15.7x` contra o nominal `6.5x`) evidencia o custo pesado de cópia e polling síncrono por MMIO através da ponte AXI com travessia de clock `50 MHz -> 100 MHz`.
+   - **Caminho de Reprojeto RTL (Trabalho Futuro):** paralelizar a comparação com memória associativa (CAM) em bancos ou tabela de encadeamento por hash, manter `lookahead_r` como registrador de deslocamento (eliminando a recarga de `48` ciclos) e transmitir via DMA em `HP0` inverteria o Risco R9.
+3. **Expansão de Pior Caso (`Chaotic`: `+130 B` -> `1154 B`) e Dimensionamento:**
+   - Sem desvio condicional de compressão, rajadas incompressíveis sofrem `12.64%` de expansão de banda (`128` bytes de flags e `2 B` de cabeçalho) somada a `~12.9 a 20.6 ms` de latência total (`12.9 ms` mesmo em C1 contra `0.21 ms` apenas de AES em C3). Uma porta adaptativa de compressibilidade (ignorando LZSS quando a entropia é alta) melhoraria latência e banda no regime `Chaotic`.
 
 ---
 
-## 6. Recommended Slide Deck Structure
+## 5. Registro de Verificação Estática e Simulação
 
-1. **Title & Motivation:** Heterogeneous SoC Compress-then-Encrypt on Zynq-7010 (`PS @ 650 MHz` vs `PL @ 100 MHz`) for IoT/Industrial Telemetry.
-2. **Hardware Architecture & BRAM Decoupling (ADR-012):** Block diagram (`cora7z_top.png`), `axi_quad_spi_0` ingress, `4 × 8 KB` True Dual-Port BRAMs avoiding DMA stalls, `8,810 LUTs / 12,048 FFs / 9 BRAMs` @ `+0.551 ns` slack.
-3. **Test Methodology & ADR-020 Workload:** ESP32 SPI master (`2 MHz`, `250 us` `JA1` trigger), `1024 B` fixed frame across `Quiescent / Dynamic / Chaotic`, 4 execution scenarios, `650 MHz` PMU (`28`-cycle calibrated).
-4. **Real-Time HIL Reliability Fix:** Root cause of initial `40%` burst loss (`30 ms` trigger wait + synchronous `d=2/3` stride drops) -> decoupled 30-frame RAM burst buffering (`60/60` zero-drop capture, `0` CRC/frame errors).
-5. **Compression Across Entropy Regimes:** `Quiescent (+55.7%)` vs `Dynamic (+2.5%)` vs `Chaotic (-12.6% / 1154 B)` and bit-exact SW/PL parity (`max match <= 15 B`).
-6. **End-to-End Performance Matrix (`C1..C4`):** Chart of Latency & Speedup (`Scenario 3 = 1.24x / 1.19x / 1.17x` winner; `Scenario 2/4 = 0.63x / 0.69–0.72x`).
-7. **Deep-Dive Trade-Off Analysis (Why AES Wins & Why LZSS Hit Risk R9):** Iterative `11`-cyc/block AES vs `3`-cyc/byte sequential BRAM scan + `M_AXI_GP0` copy overhead.
-8. **Conclusions & Engineering Lessons:** Hybrid PS-Compression + PL-Crypto optimality, entropy-aware bypass, parallel hash/CAM + DMA future roadmap.
+Todas as suítes automatizadas executaram sem falhas no estado final do branch (`main`):
+- **Simulações RTL VUnit + GHDL (`make -C cora7z/app/hw test`):** **`12 / 12` PASS** (`tb_lzss_accel` `7/7` incluindo verificações de ouro `Quiescent/Dynamic/Chaotic` em `1024 B`; `tb_aes_accel` `5/5` incluindo NIST SP 800-38A, 64 blocos de `1024 B` e proteção de cauda `bram_out_we="0011"` em `1154 B`).
+- **Suíte C11 no Host com Mock de Hardware (`make -C cora7z/app/sw/test clean run`):** **PASS** (`-std=c11 -Wall -Wextra -Werror`, todos os 30 quadros do `Embedded Dataset`, `TelemetryFrame` de `1035 B` no nível de fio, `ACK` de `15 B` e proteção `-4` contra comprimento excedente).
+- **Testes do Gerador Python do ESP32 (`esp32/scripts` `unittest`):** **`7 / 7` PASS**.
+- **Portões de Ferramentas e Governança:** `c-lint.sh` (`17` arquivos), `vhdl-lint.sh` (`2` arquivos), `vitis-gate.sh`, `bench-sanity.py` (`12` linhas), `plan-sync.py check`, `deliverable-audit.sh` e `memory-check.py` aprovados integralmente.
+
+---
+
+## 6. Estrutura Recomendada para Apresentação
+
+1. **Título e Motivação:** compressão e cifragem em SoC heterogêneo Zynq-7010 (`PS @ 650 MHz` vs `PL @ 100 MHz`) para telemetria industrial e IoT.
+2. **Arquitetura de Hardware e Desacoplamento por BRAM (ADR-012):** diagrama de blocos (`cora7z_top.png`), ingresso `axi_quad_spi_0`, `4 × 8 KB` BRAMs True Dual-Port evitando travamentos de DMA e `8,810 LUTs / 12,048 FFs / 9 BRAMs` com slack de `+0.551 ns`.
+3. **Metodologia de Teste e Carga ADR-020:** mestre SPI no ESP32 (`2 MHz`, disparo `JA1` de `250 us`), quadro fixo de `1024 B` em `Quiescent / Dynamic / Chaotic`, 4 cenários de execução e PMU a `650 MHz` (calibrada em `28` ciclos).
+4. **Correção de Confiabilidade HIL em Tempo Real:** causa raiz da perda inicial de `40%` (`30 ms` de espera no disparo e perdas síncronas `stride=2/3`) resolvida com buffer de rajada de 30 quadros em RAM (`60/60` capturas sem perdas, `0` erros de CRC ou quadro).
+5. **Compressão nos Regimes de Entropia:** `Quiescent (+55.7%)` vs `Dynamic (+2.5%)` vs `Chaotic (-12.6% / 1154 B)` e paridade bit a bit SW/PL (`casamento máximo <= 15 B`).
+6. **Matriz de Desempenho Ponta a Ponta (`C1..C4`):** gráfico de latência e aceleração (`Cenário 3 = 1.24x / 1.19x / 1.17x` vencedor; `Cenário 2/4 = 0.63x / 0.69 a 0.72x`).
+7. **Análise de Compromissos (Por que o AES Vence e o LZSS Atingiu o Risco R9):** AES iterativo de `11` ciclos/bloco vs varredura sequencial em BRAM de `3` ciclos/byte e sobrecarga de cópia em `M_AXI_GP0`.
+8. **Conclusões e Lições de Engenharia:** superioridade do híbrido PS-Compressão com PL-Cifragem, desvio adaptativo por entropia e caminho futuro com CAM/hash paralelo e DMA.

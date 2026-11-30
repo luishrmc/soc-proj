@@ -1,10 +1,9 @@
 /**
  * @file aes_ctr_sw.h
- * @brief High-Performance NIST SP 800-38A Compliant AES-128-CTR Cryptography Engine.
+ * @brief Interface de alto nivel para o motor criptografico AES-128-CTR (NIST SP 800-38A).
  *
- * Implements FIPS-197 compliant AES-128 in Counter Mode (CTR) with standard
- * Big-Endian 128-bit counter incrementation. Provides stream-cipher capability
- * (zero padding overhead) and integrated NIST self-test vectors.
+ * Encapsula a execucao FIPS-197 em modo contador (CTR) com incremento Big-Endian
+ * de 128 bits, operando sem padding adicional e incluindo autoteste com vetores NIST.
  */
 
 #ifndef AES_CTR_SW_H
@@ -18,26 +17,25 @@
 extern "C" {
 #endif
 
-#define AES_CTR_KEY_SIZE    16U   /* 128-bit symmetric key (16 bytes) */
-#define AES_CTR_BLOCK_SIZE  16U   /* 128-bit block size (16 bytes) */
+#define AES_CTR_KEY_SIZE    16U   /* Chave simetrica de 128 bits (16 bytes) */
+#define AES_CTR_BLOCK_SIZE  16U   /* Tamanho do bloco de 128 bits (16 bytes) */
 
 #define AES_CTR_SUCCESS      0
 #define AES_CTR_ERR_PARAM   -1
 #define AES_CTR_ERR_SELFTEST -2
 
 /**
- * @brief Encrypt or decrypt an arbitrary-length byte stream using AES-128-CTR.
+ * @brief Cifra ou decifra um fluxo de bytes de comprimento arbitrario via AES-128-CTR.
  *
- * In Counter (CTR) mode, encryption and decryption are symmetric operations
- * (XORing with the AES keystream generated from the incrementing 128-bit counter).
- * Arbitrary stream lengths are handled without requiring block padding.
+ * No modo CTR, cifragem e decifragem sao identicas (XOR com o keystream gerado
+ * pela cifragem do contador de 128 bits), sem necessidade de padding de bloco.
  *
- * @param[in]  key           16-byte AES-128 symmetric encryption key.
- * @param[in]  nonce_counter 16-byte initial counter block (IV / Nonce + Counter).
- * @param[in]  src           Pointer to input data buffer (plaintext or ciphertext).
- * @param[out] dst           Pointer to destination buffer (ciphertext or plaintext).
- * @param[in]  len           Length of data in bytes.
- * @return AES_CTR_SUCCESS on success, or negative error code.
+ * @param[in]  key           Chave simetrica AES-128 de 16 bytes.
+ * @param[in]  nonce_counter Bloco contador inicial de 16 bytes (Nonce + Contador).
+ * @param[in]  src           Ponteiro para o buffer de entrada (texto claro ou cifrado).
+ * @param[out] dst           Ponteiro para o buffer de saida (texto cifrado ou claro).
+ * @param[in]  len           Comprimento dos dados em bytes.
+ * @return AES_CTR_SUCCESS em sucesso, ou codigo de erro negativo.
  */
 int aes_128_ctr_crypt(const uint8_t key[AES_CTR_KEY_SIZE],
                       const uint8_t nonce_counter[AES_CTR_BLOCK_SIZE],
@@ -46,11 +44,11 @@ int aes_128_ctr_crypt(const uint8_t key[AES_CTR_KEY_SIZE],
                       size_t len);
 
 /**
- * @brief Run built-in self-test against NIST SP 800-38A Section F.5.1 test vectors.
+ * @brief Executa autoteste interno contra os vetores da secao F.5.1 do NIST SP 800-38A.
  *
- * Validates all 4 standard 16-byte blocks using the official NIST key and IV.
+ * Valida todos os 4 blocos oficiais de 16 bytes (cifragem e decifragem) com a chave e IV NIST.
  *
- * @return AES_CTR_SUCCESS (0) on bit-exact match across all blocks, negative on failure.
+ * @return AES_CTR_SUCCESS (0) em correspondencia exata, ou codigo negativo em falha.
  */
 int aes_128_ctr_self_test(void);
 

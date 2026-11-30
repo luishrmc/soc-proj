@@ -1,85 +1,73 @@
-# Processing System Bare-Metal Firmware & Drivers (PS)
-## ARM Cortex-A9 MPCore @ 667 MHz (Digilent Cora Z7-10)
+# Firmware Bare-Metal e Drivers do Processing System (PS)
+## ARM Cortex-A9 MPCore a 650 MHz (Digilent Cora Z7-10)
 
-This directory contains the C11 bare-metal firmware, AXI MMIO drivers, ARM Performance Monitor Unit (PMU) profiling routines, and self-testing verification suites for the Zynq-7000 Processing System (PS).
-
----
-
-## 1. Module Overview & Architectural Role
-
-The Cortex-A9 processor operates as the centralized supervisor of the heterogeneous SoC:
-1. **Hardware Interlock & Safety (`main.c`):** Polls DEVCFG register `0xF800700C` bit 2 (`PCFG_DONE`) before issuing MMIO operations, preventing CPU bus lockups.
-2. **Cycle-Accurate Profiling (`main.c`):** Accesses CP15 register `PMCCNTR` directly via inline assembly, subtracting calibrated measurement overhead (29 CPU cycles).
-3. **Hybrid Offload Driver (`pipeline_mgr.c`):** Implements the 5-stage store-and-forward BRAM protocol, staging data into Port A and polling completion flags.
-4. **Software Golden Models (`lzss_sw.c`, `aes_ctr_sw.c`):** Provides pure C11 reference implementations of Heatshrink and NIST SP 800-38A AES-128-CTR for baseline benchmarking and bit-exact hardware validation.
-5. **SPI Ingress Service (`axi_spi_receiver.c`):** Drains the 256-byte FIFO of the LogiCORE `axi_quad_spi_0` core into DDR3 staging buffers, checking preamble, sequence numbers, and CRC-16 CCITT.
+Este diretório documenta o firmware C11 bare-metal, os drivers MMIO (Memory-Mapped I/O) sobre AXI4-Lite, as rotinas de perfilamento por PMU (Performance Monitor Unit) e as suítes de autoverificação do Processing System (PS) no Zynq-7000.
 
 ---
 
-## 2. File Organization
+## 1. Visão Geral dos Módulos e Papel Arquitetural
 
-| Source File | Header File | Primary Responsibility |
+O processador ARM Cortex-A9 atua como supervisor central do SoC heterogêneo:
+1. **Travamento de Segurança de Hardware (`main.c`):** verifica o bit 2 (`PCFG_DONE`) do registrador DEVCFG (`0xF800700C`) antes de emitir operações MMIO sobre `M_AXI_GP0`, evitando travamentos de barramento quando a PL (Programmable Logic) não está programada.
+2. **Perfilamento Preciso por Ciclo (`main.c`):** lê o registrador `PMCCNTR` do coprocessador `CP15` via assembly inline a `650 MHz` (`XPAR_CPU_CORE_CLOCK_FREQ_HZ`), subtraindo a sobrecarga calibrada de medição (`28` ciclos de CPU).
+3. **Driver de Orquestração Híbrida (`pipeline_mgr.c`):** executa o protocolo store-and-forward em 5 etapas sobre BRAMs (Block RAMs) True Dual-Port, transferindo dados pela Porta A e monitorando registradores de estado com temporizadores de guarda.
+4. **Modelos de Referência em Software (`lzss_sw.c`, `aes_ctr_sw.c`):** fornecem implementações C11 puras de LZSS/Heatshrink e AES-128-CTR (NIST SP 800-38A) para linha de base e validação bit a bit contra o silício.
+5. **Serviço de Ingestão SPI (`axi_spi_receiver.c`):** drena a FIFO (First-In, First-Out) de 256 bytes do IP `axi_quad_spi_0` (`0x41E00000`) para buffers em DDR3, validando preâmbulo, número de sequência, CRC-16 CCITT e delimitador EOF (`0x5A`).
+
+---
+
+## 2. Organização dos Arquivos
+
+| Arquivo-Fonte | Cabeçalho | Responsabilidade Principal |
 | :--- | :--- | :--- |
-| [`pipeline/main.c`](../../cora7z/app/sw/src/pipeline/main.c) | --- | Boot banner, PMU calibration, DEVCFG check, test suite execution, continuous SPI loop |
-| [`pipeline/pipeline_mgr.c`](../../cora7z/app/sw/src/pipeline/pipeline_mgr.c) | [`pipeline/pipeline_mgr.h`](../../cora7z/app/sw/src/pipeline/pipeline_mgr.h) | 4-scenario driver (Cases 1, 2, 3, 4), BRAM staging, CSR polling, watchdog timers |
-| [`utils/test_sw_pipeline.c`](../../cora7z/app/sw/src/utils/test_sw_pipeline.c) | [`utils/test_sw_pipeline.h`](../../cora7z/app/sw/src/utils/test_sw_pipeline.h) | 5/5 self-test regression suite, 12-combination benchmark matrix sweep |
-| [`crypto/aes_ctr_sw.c`](../../cora7z/app/sw/src/crypto/aes_ctr_sw.c) | [`crypto/aes_ctr_sw.h`](../../cora7z/app/sw/src/crypto/aes_ctr_sw.h) | Software AES-128-CTR reference implementation (NIST SP 800-38A) |
-| [`crypto/aes_ctr.c`](../../cora7z/app/sw/src/crypto/aes_ctr.c) | [`crypto/aes_ctr.h`](../../cora7z/app/sw/src/crypto/aes_ctr.h) | Core FIPS-197 AES-128 block and CTR context primitives |
-| [`compression/lzss_sw.c`](../../cora7z/app/sw/src/compression/lzss_sw.c) | [`compression/lzss_sw.h`](../../cora7z/app/sw/src/compression/lzss_sw.h) | Software LZSS/Heatshrink reference compressor |
-| [`comms/axi_spi_receiver.c`](../../cora7z/app/sw/src/comms/axi_spi_receiver.c) | [`comms/axi_spi_receiver.h`](../../cora7z/app/sw/src/comms/axi_spi_receiver.h) | AXI Quad SPI driver, packet parser, CRC-16 verifier |
-| [`comms/spi_frame.h`](../../cora7z/app/sw/src/comms/spi_frame.h) | --- | Shared frame structure definition with 32-bit word alignment padding |
-| [`utils/axi_io.h`](../../cora7z/app/sw/src/utils/axi_io.h) | --- | Low-level volatile MMIO read/write macros |
+| [`pipeline/main.c`](../../cora7z/app/sw/src/pipeline/main.c) | --- | Banner de inicialização, calibração PMU, checagem DEVCFG, disparo de rajada via PMOD JA1 e laço SPI |
+| [`pipeline/pipeline_mgr.c`](../../cora7z/app/sw/src/pipeline/pipeline_mgr.c) | [`pipeline/pipeline_mgr.h`](../../cora7z/app/sw/src/pipeline/pipeline_mgr.h) | Orquestração dos 4 cenários (Casos 1 a 4), escrita/leitura em BRAM, polling CSR e loopback reverso |
+| [`utils/test_sw_pipeline.c`](../../cora7z/app/sw/src/utils/test_sw_pipeline.c) | [`utils/test_sw_pipeline.h`](../../cora7z/app/sw/src/utils/test_sw_pipeline.h) | Suíte de autoverificação 5/5 e varredura da matriz de benchmark |
+| [`crypto/aes_ctr_sw.c`](../../cora7z/app/sw/src/crypto/aes_ctr_sw.c) | [`crypto/aes_ctr_sw.h`](../../cora7z/app/sw/src/crypto/aes_ctr_sw.h) | Interface de referência AES-128-CTR em software (NIST SP 800-38A) |
+| [`crypto/aes_ctr.c`](../../cora7z/app/sw/src/crypto/aes_ctr.c) | [`crypto/aes_ctr.h`](../../cora7z/app/sw/src/crypto/aes_ctr.h) | Primitivas de bloco AES-128 (FIPS-197) e contexto CTR |
+| [`compression/lzss_sw.c`](../../cora7z/app/sw/src/compression/lzss_sw.c) | [`compression/lzss_sw.h`](../../cora7z/app/sw/src/compression/lzss_sw.h) | Compressor e descompressor LZSS/Heatshrink em software |
+| [`comms/axi_spi_receiver.c`](../../cora7z/app/sw/src/comms/axi_spi_receiver.c) | [`comms/axi_spi_receiver.h`](../../cora7z/app/sw/src/comms/axi_spi_receiver.h) | Driver `axi_quad_spi_0`, preparação de ACK (`0x81`) e validação CRC-16 |
+| [`comms/spi_frame.h`](../../cora7z/app/sw/src/comms/spi_frame.h) | --- | Contrato binário compartilhado do `Telemetry Frame` (`1035 B`) com alinhamento de 32 bits |
+| [`utils/axi_io.h`](../../cora7z/app/sw/src/utils/axi_io.h) | --- | Macros voláteis de leitura e escrita MMIO de 32 bits |
 
 ---
 
-## 3. The 4 Pipeline Scenarios
+## 3. Os Quatro Cenários do Pipeline
 
-The driver evaluates four distinct operational configurations:
+O controlador avalia quatro configurações operacionais sobre cada `Telemetry Frame`:
 
 ```c
 typedef enum {
-    SCENARIO_CASE1_SW_SW = 1, // Pure Software Baseline (Cortex-A9 @ 667 MHz)
-    SCENARIO_CASE2_HW_SW = 2, // PL LZSS Compression + SW AES-CTR Encryption
-    SCENARIO_CASE3_SW_HW = 3, // SW LZSS Compression + PL AES-CTR Encryption (1.56x Speedup)
-    SCENARIO_CASE4_HW_HW = 4  // Full Hardware Acceleration (PL LZSS + PL AES-CTR)
+    SCENARIO_CASE1_SW_SW = 1, // Linha de base em software puro (Cortex-A9 @ 650 MHz)
+    SCENARIO_CASE2_HW_SW = 2, // Compressão PL LZSS + Cifragem SW AES-CTR
+    SCENARIO_CASE3_SW_HW = 3, // Compressão SW LZSS + Cifragem PL AES-CTR (1.17x-1.24x speedup)
+    SCENARIO_CASE4_HW_HW = 4  // Aceleração total em hardware (PL LZSS + PL AES-CTR)
 } pipeline_scenario_t;
 ```
 
 ---
 
-## 4. Hardware Safety & Cryptographic Nonce Security
+## 4. Segurança de Barramento e Unicidade de Nonce
 
-### 4.1 DEVCFG Interlock
+### 4.1 Travamento DEVCFG
 ```c
 static inline bool is_pl_programmed(void) {
-    // DEVCFG status register at 0xF800700C, bit 2 is PCFG_DONE
+    // Registrador de status DEVCFG em 0xF800700C, bit 2 corresponde a PCFG_DONE
     return (Xil_In32(0xF800700C) & (1U << 2)) != 0;
 }
 ```
 
-### 4.2 Dynamic Nonce / IV Generation (SEC-01)
-To prevent catastrophic keystream reuse across multiple packets:
-```c
-void pipeline_generate_frame_iv(uint32_t seq_id, uint8_t *iv_out) {
-    // Upper 64 bits = Monotonic packet sequence ID
-    iv_out[0] = (uint8_t)(seq_id >> 24);
-    iv_out[1] = (uint8_t)(seq_id >> 16);
-    iv_out[2] = (uint8_t)(seq_id >> 8);
-    iv_out[3] = (uint8_t)(seq_id);
-    memset(&iv_out[4], 0xAA, 4);
-    // Lower 64 bits = Counter block (big-endian increment)
-    memset(&iv_out[8], 0x00, 8);
-}
-```
+### 4.2 Geração Dinâmica de IV por Quadro
+Para impedir reutilização de keystream entre quadros consecutivos, o identificador de sequência (`seq_id`) é inserido no vetor de inicialização `IV = [0xf0..0xf9 (10 B) || BE16(seq_id) (2 B) || 0x00000001 (4 B)]`.
 
 ---
 
-## 5. Compilation & Execution
+## 5. Compilação e Execução
 
 ```bash
-# Build standalone BSP and application ELF via Vitis Unified CLI
+# Compilar BSP standalone e aplicação ELF via Vitis Unified CLI
 vitis -s cora7z/app/sw/scripts/build_sw.py
 
-# Program bitstream and launch application on Cora Z7
-python3 out/capture_boot.py
+# Gravar bitstream, FSBL e aplicação ELF na Cora Z7-10
+vitis -s cora7z/app/sw/scripts/launch_app.py
 ```

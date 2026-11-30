@@ -2,19 +2,19 @@ from pathlib import Path
 
 from vunit import VUnit
 
-# Initialize VUnit from command line arguments
+# Inicializa o executor VUnit com os argumentos de linha de comando
 VU = VUnit.from_argv(compile_builtins=False)
 
-# Add VUnit built-in libraries (OSVVM, standard libraries, etc.)
+# Adiciona as bibliotecas padrao do VUnit (OSVVM, utilitarios de verificacao)
 VU.add_vhdl_builtins()
 
-# Single design library, same convention as the reference setup
+# Biblioteca unica de projeto para RTL e testbenches
 LIB = VU.add_library("lib")
 
-# Design and testbench sources (VHDL-2008, .vhdl extension)
+# Registra todas as fontes VHDL-2008 de hardware e verificacao
 ROOT = Path(__file__).parent
 LIB.add_source_files(ROOT / "src" / "**" / "*.vhdl")
 LIB.add_source_files(ROOT / "test" / "**" / "*.vhdl")
 
-# Run the test suite
+# Executa a suite de simulacao
 VU.main()

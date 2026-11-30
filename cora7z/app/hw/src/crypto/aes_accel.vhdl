@@ -1,21 +1,21 @@
 --------------------------------------------------------------------------------
--- Project: High-Performance PS/PL Acceleration on Zynq-7010
--- File:    aes_accel.vhdl
--- Entity:  aes_accel
--- Author:  Antigravity AI / Luis H. R. M. C.
--- Standard: VHDL-2008 (IEEE 1076-2008)
+-- Projeto: Aceleracao PS/PL de Alto Desempenho no Zynq-7010
+-- Arquivo: aes_accel.vhdl
+-- Entidade: aes_accel
+-- Autor:   Antigravity AI / Luis H. R. M. C.
+-- Padrao:  VHDL-2008 (IEEE 1076-2008)
 --
--- Description:
---   Hardware Cryptographic Coprocessor implementing AES-128 in Counter Mode (CTR)
---   per NIST FIPS-197 and NIST SP 800-38A, adapted for True Dual-Port BRAM
---   communication with the ARM Cortex-A9 Processing System (ADR-017).
+-- Descricao:
+--   Coprocessador criptografico AES-128 em modo Counter (CTR) conforme as normas
+--   NIST FIPS-197 e NIST SP 800-38A, adaptado para comunicacao via BRAM True
+--   Dual-Port com o sistema de processamento ARM Cortex-A9 (ADR-017).
 --
 -- Interfaces:
---   - AXI4-Lite Slave (s_axi_lite) at 0x43C10000 for CSRs, Key, Nonce, Counter,
---     and hardware cycle telemetry.
---   - True Dual-Port BRAM Port B (bram_in) for reading unencrypted/encrypted data.
---   - True Dual-Port BRAM Port B (bram_out) for writing encrypted/decrypted data.
---   - Hardware cycle counter measuring compute cycles from START to DONE.
+--   - Escravo AXI4-Lite em 0x43C10000 para CSRs, chave de 128 bits, nonce de
+--     96 bits, contador inicial de 32 bits e telemetria de ciclos.
+--   - BRAM True Dual-Port Porta B (bram_in) para leitura do fluxo de entrada.
+--   - BRAM True Dual-Port Porta B (bram_out) para escrita do fluxo cifrado.
+--   - Contador de ciclos de 32 bits medindo a latencia entre START e DONE.
 --------------------------------------------------------------------------------
 
 library ieee;
@@ -28,15 +28,15 @@ entity aes_accel is
     c_s_axi_data_width : integer := 32
   );
   port (
-    -- Global Clock and Reset (100 MHz FCLK_CLK1)
+    -- Clock global e reset ativo em nivel baixo (100 MHz em FCLK_CLK1)
     aclk              : in  std_logic;
     aresetn           : in  std_logic;
 
-    -- Interrupt Request and Busy Indicators
+    -- Sinais de interrupcao e estado ocupado
     irq_o             : out std_logic;
     busy_o            : out std_logic;
 
-    -- AXI4-Lite Slave Interface (Control & Status Registers)
+    -- Interface escrava AXI4-Lite (Registradores de Controle e Status)
     s_axi_awaddr      : in  std_logic_vector(c_s_axi_addr_width - 1 downto 0);
     s_axi_awvalid     : in  std_logic;
     s_axi_awready     : out std_logic;
@@ -55,14 +55,14 @@ entity aes_accel is
     s_axi_rvalid      : out std_logic;
     s_axi_rready      : in  std_logic;
 
-    -- Native BRAM Input Interface (Port B - Ingress)
+    -- Interface nativa de BRAM de entrada (Porta B, somente leitura)
     bram_in_en        : out std_logic;
     bram_in_we        : out std_logic_vector(3 downto 0);
     bram_in_addr      : out std_logic_vector(31 downto 0);
     bram_in_din       : out std_logic_vector(31 downto 0);
     bram_in_dout      : in  std_logic_vector(31 downto 0);
 
-    -- Native BRAM Output Interface (Port B - Egress)
+    -- Interface nativa de BRAM de saida (Porta B, escrita com mascara de bytes)
     bram_out_en       : out std_logic;
     bram_out_we       : out std_logic_vector(3 downto 0);
     bram_out_addr     : out std_logic_vector(31 downto 0);
@@ -73,7 +73,7 @@ end entity aes_accel;
 
 architecture rtl of aes_accel is
 
-  -- Standard AES S-Box Lookup Table (256x8 bits)
+  -- Tabela de substituicao S-Box padrao AES (256 x 8 bits)
   type sbox_t is array (0 to 255) of std_logic_vector(7 downto 0);
   constant c_sbox : sbox_t := (
     x"63", x"7C", x"77", x"7B", x"F2", x"6B", x"6F", x"C5", x"30", x"01", x"67", x"2B", x"FE", x"D7", x"AB", x"76",
@@ -94,13 +94,13 @@ architecture rtl of aes_accel is
     x"8C", x"A1", x"89", x"0D", x"BF", x"E6", x"42", x"68", x"41", x"99", x"2D", x"0F", x"B0", x"54", x"BB", x"16"
   );
 
-  -- Round Constants (Rcon)
+  -- Constantes de rodada (Rcon) para expansao de chave
   type rcon_t is array (1 to 10) of std_logic_vector(7 downto 0);
   constant c_rcon : rcon_t := (
     x"01", x"02", x"04", x"08", x"10", x"20", x"40", x"80", x"1B", x"36"
   );
 
-  -- Galois Field Multiplications for MixColumns: xtime(b)
+  -- Multiplicacao por x em GF(2^8) com polinomio irredutivel 0x1B para MixColumns
   function xtime(b : std_logic_vector(7 downto 0)) return std_logic_vector is
     variable v_res : std_logic_vector(7 downto 0);
   begin
@@ -112,11 +112,11 @@ architecture rtl of aes_accel is
     return v_res;
   end function xtime;
 
-  -- State byte array types (16 bytes = 128 bits)
+  -- Matriz de estado de 16 bytes (128 bits) e banco de 11 subchaves de rodada
   type state_t is array (0 to 15) of std_logic_vector(7 downto 0);
   type round_keys_t is array (0 to 10) of state_t;
 
-  -- Register Map Storage (AXI4-Lite)
+  -- Registradores mapeados no barramento AXI4-Lite
   signal reg_control_r     : std_logic_vector(31 downto 0) := (others => '0');
   signal reg_status_r      : std_logic_vector(31 downto 0) := (others => '0');
   signal reg_src_len_r     : std_logic_vector(31 downto 0) := (others => '0');
@@ -133,12 +133,12 @@ architecture rtl of aes_accel is
   signal reg_iv_2_r        : std_logic_vector(31 downto 0) := (others => '0');
   signal reg_counter_r     : unsigned(31 downto 0) := x"00000001";
 
-  -- Control signals
+  -- Pulsos de controle e interrupcao
   signal start_pulse_s     : std_logic := '0';
   signal reset_core_s      : std_logic := '0';
   signal irq_r             : std_logic := '0';
 
-  -- AXI4-Lite Handshake Registers
+  -- Registradores de handshake AXI4-Lite
   signal axi_awready_r : std_logic := '0';
   signal axi_wready_r  : std_logic := '0';
   signal axi_bvalid_r  : std_logic := '0';
@@ -146,10 +146,10 @@ architecture rtl of aes_accel is
   signal axi_rvalid_r  : std_logic := '0';
   signal axi_rdata_r   : std_logic_vector(31 downto 0) := (others => '0');
 
-  -- Precomputed Expanded Keys
+  -- Subchaves expandidas pre-computadas em ST_EXPAND_KEYS
   signal round_keys_r      : round_keys_t := (others => (others => (others => '0')));
 
-  -- AES Core Datapath FSM States
+  -- Estados da FSM principal do nucleo AES-CTR
   type fsm_state_t is (
     ST_IDLE,
     ST_EXPAND_KEYS,
@@ -167,19 +167,19 @@ architecture rtl of aes_accel is
   signal state_matrix_r    : state_t := (others => (others => '0'));
   signal keystream_r       : state_t := (others => (others => '0'));
 
-  -- Streaming word tracker (4x 32-bit words per 128-bit block)
+  -- Controle de streaming por palavras de 32 bits (4 palavras por bloco de 128 bits)
   signal word_idx_r        : integer range 0 to 3 := 0;
   signal bytes_processed_r : unsigned(31 downto 0) := (others => '0');
   signal cur_counter_r     : unsigned(31 downto 0) := (others => '0');
 
-  -- Intermediate round transformation signals
+  -- Sinais combinacionais intermediarios de cada rodada AES
   signal sub_bytes_s       : state_t;
   signal shift_rows_s      : state_t;
   signal mix_cols_s        : state_t;
 
 begin
 
-  -- Constant outputs and status indicators
+  -- Saidas continuas de status e interrupcao (bram_in permanece somente leitura)
   irq_o  <= irq_r;
   busy_o <= reg_status_r(0);
 
@@ -187,7 +187,7 @@ begin
   bram_in_we  <= (others => '0');
 
   ------------------------------------------------------------------------------
-  -- 1. AXI4-Lite Write Channel FSM
+  -- 1. FSM do canal de escrita AXI4-Lite
   ------------------------------------------------------------------------------
   p_axi_write : process(aclk)
     variable v_addr : integer;
@@ -269,7 +269,7 @@ begin
   s_axi_bresp   <= "00"; -- OKAY
 
   ------------------------------------------------------------------------------
-  -- 2. AXI4-Lite Read Channel FSM
+  -- 2. FSM do canal de leitura AXI4-Lite
   ------------------------------------------------------------------------------
   p_axi_read : process(aclk)
     variable v_addr : integer;
@@ -332,14 +332,14 @@ begin
   s_axi_rresp   <= "00"; -- OKAY
 
   ------------------------------------------------------------------------------
-  -- 3. AES Round Transformations (Combinational Datapath)
+  -- 3. Transformacoes de rodada AES (datapath combinacional)
   ------------------------------------------------------------------------------
-  -- SubBytes: Non-linear byte substitution via standard S-Box
+  -- SubBytes: substituicao nao linear byte a byte pela S-Box padrao
   gen_sub_bytes: for i in 0 to 15 generate
     sub_bytes_s(i) <= c_sbox(to_integer(unsigned(state_matrix_r(i))));
   end generate gen_sub_bytes;
 
-  -- ShiftRows: Cyclically shift rows of state matrix
+  -- ShiftRows: deslocamento ciclico das linhas na matriz coluna-principal
   shift_rows_s(0)  <= sub_bytes_s(0);
   shift_rows_s(4)  <= sub_bytes_s(4);
   shift_rows_s(8)  <= sub_bytes_s(8);
@@ -360,7 +360,7 @@ begin
   shift_rows_s(11) <= sub_bytes_s(7);
   shift_rows_s(15) <= sub_bytes_s(11);
 
-  -- MixColumns: Linear transformation over GF(2^8)
+  -- MixColumns: transformacao linear sobre GF(2^8) aplicada as 4 colunas
   gen_mix_cols: for c in 0 to 3 generate
     mix_cols_s(4*c + 0) <= xtime(shift_rows_s(4*c + 0)) xor
                            xtime(shift_rows_s(4*c + 1)) xor shift_rows_s(4*c + 1) xor
@@ -384,7 +384,7 @@ begin
   end generate gen_mix_cols;
 
   ------------------------------------------------------------------------------
-  -- 4. Main FSM & Dual-Port BRAM Execution Datapath
+  -- 4. FSM principal e datapath das BRAMs Dual-Port
   ------------------------------------------------------------------------------
   p_main_fsm : process(aclk)
     variable v_ctr_block      : state_t;
@@ -412,12 +412,12 @@ begin
         bram_out_addr     <= (others => '0');
         bram_out_din      <= (others => '0');
       else
-        -- Default BRAM control pulses
+        -- Desativa habilitacoes da BRAM por padrao (pulsos de 1 ciclo)
         bram_in_en  <= '0';
         bram_out_en <= '0';
         bram_out_we <= (others => '0');
 
-        -- Hardware cycle counter increments while active
+        -- Contador de ciclos ativo apenas entre START e DONE
         if state_r /= ST_IDLE and state_r /= ST_DONE then
           reg_cycle_count_r <= reg_cycle_count_r + 1;
         end if;
@@ -425,7 +425,7 @@ begin
         case state_r is
 
           ----------------------------------------------------------------------
-          -- ST_IDLE: Awaiting Start Command from Processing System
+          -- ST_IDLE: aguarda comando START (bit 0 de CONTROL) do Cortex-A9
           ----------------------------------------------------------------------
           when ST_IDLE =>
             irq_r <= '0';
@@ -436,10 +436,10 @@ begin
               reg_cycle_count_r <= (others => '0');
               bytes_processed_r <= (others => '0');
               cur_counter_r     <= reg_counter_r;
-              reg_dst_len_r     <= reg_src_len_r; -- In CTR mode, DST_LEN == SRC_LEN
+              reg_dst_len_r     <= reg_src_len_r; -- Em modo CTR, DST_LEN = SRC_LEN
 
-              -- Load initial 128-bit User Key into Round Key 0
-              -- Big-endian word to byte column mapping per FIPS-197
+              -- Carrega a chave de 128 bits na subchave da rodada 0
+              -- Mapeamento Big-Endian por coluna conforme FIPS-197
               round_keys_r(0)(0)  <= reg_key_0_r(31 downto 24);
               round_keys_r(0)(1)  <= reg_key_0_r(23 downto 16);
               round_keys_r(0)(2)  <= reg_key_0_r(15 downto 8);
@@ -469,29 +469,29 @@ begin
             end if;
 
           ----------------------------------------------------------------------
-          -- ST_EXPAND_KEYS: 10-cycle pipelined AES-128 Key Expansion Schedule
+          -- ST_EXPAND_KEYS: expansao sequencial das 10 subchaves AES-128 (1/ciclo)
           ----------------------------------------------------------------------
           when ST_EXPAND_KEYS =>
-            -- RotWord & SubWord on round_keys_r(r-1)(12..15)
+            -- RotWord e SubWord sobre a ultima coluna da subchave anterior
             v_sub_w := c_sbox(to_integer(unsigned(round_keys_r(key_exp_round_r - 1)(13)))) xor c_rcon(key_exp_round_r);
             round_keys_r(key_exp_round_r)(0) <= round_keys_r(key_exp_round_r - 1)(0) xor v_sub_w;
             round_keys_r(key_exp_round_r)(1) <= round_keys_r(key_exp_round_r - 1)(1) xor c_sbox(to_integer(unsigned(round_keys_r(key_exp_round_r - 1)(14))));
             round_keys_r(key_exp_round_r)(2) <= round_keys_r(key_exp_round_r - 1)(2) xor c_sbox(to_integer(unsigned(round_keys_r(key_exp_round_r - 1)(15))));
             round_keys_r(key_exp_round_r)(3) <= round_keys_r(key_exp_round_r - 1)(3) xor c_sbox(to_integer(unsigned(round_keys_r(key_exp_round_r - 1)(12))));
 
-            -- Column 1
+            -- Coluna 1
             round_keys_r(key_exp_round_r)(4) <= round_keys_r(key_exp_round_r - 1)(4) xor round_keys_r(key_exp_round_r - 1)(0) xor v_sub_w;
             round_keys_r(key_exp_round_r)(5) <= round_keys_r(key_exp_round_r - 1)(5) xor round_keys_r(key_exp_round_r - 1)(1) xor c_sbox(to_integer(unsigned(round_keys_r(key_exp_round_r - 1)(14))));
             round_keys_r(key_exp_round_r)(6) <= round_keys_r(key_exp_round_r - 1)(6) xor round_keys_r(key_exp_round_r - 1)(2) xor c_sbox(to_integer(unsigned(round_keys_r(key_exp_round_r - 1)(15))));
             round_keys_r(key_exp_round_r)(7) <= round_keys_r(key_exp_round_r - 1)(7) xor round_keys_r(key_exp_round_r - 1)(3) xor c_sbox(to_integer(unsigned(round_keys_r(key_exp_round_r - 1)(12))));
 
-            -- Column 2
+            -- Coluna 2
             round_keys_r(key_exp_round_r)(8)  <= round_keys_r(key_exp_round_r - 1)(8)  xor round_keys_r(key_exp_round_r - 1)(4) xor round_keys_r(key_exp_round_r - 1)(0) xor v_sub_w;
             round_keys_r(key_exp_round_r)(9)  <= round_keys_r(key_exp_round_r - 1)(9)  xor round_keys_r(key_exp_round_r - 1)(5) xor round_keys_r(key_exp_round_r - 1)(1) xor c_sbox(to_integer(unsigned(round_keys_r(key_exp_round_r - 1)(14))));
             round_keys_r(key_exp_round_r)(10) <= round_keys_r(key_exp_round_r - 1)(10) xor round_keys_r(key_exp_round_r - 1)(6) xor round_keys_r(key_exp_round_r - 1)(2) xor c_sbox(to_integer(unsigned(round_keys_r(key_exp_round_r - 1)(15))));
             round_keys_r(key_exp_round_r)(11) <= round_keys_r(key_exp_round_r - 1)(11) xor round_keys_r(key_exp_round_r - 1)(7) xor round_keys_r(key_exp_round_r - 1)(3) xor c_sbox(to_integer(unsigned(round_keys_r(key_exp_round_r - 1)(12))));
 
-            -- Column 3
+            -- Coluna 3
             round_keys_r(key_exp_round_r)(12) <= round_keys_r(key_exp_round_r - 1)(12) xor round_keys_r(key_exp_round_r - 1)(8)  xor round_keys_r(key_exp_round_r - 1)(4) xor round_keys_r(key_exp_round_r - 1)(0) xor v_sub_w;
             round_keys_r(key_exp_round_r)(13) <= round_keys_r(key_exp_round_r - 1)(13) xor round_keys_r(key_exp_round_r - 1)(9)  xor round_keys_r(key_exp_round_r - 1)(5) xor round_keys_r(key_exp_round_r - 1)(1) xor c_sbox(to_integer(unsigned(round_keys_r(key_exp_round_r - 1)(14))));
             round_keys_r(key_exp_round_r)(14) <= round_keys_r(key_exp_round_r - 1)(14) xor round_keys_r(key_exp_round_r - 1)(10) xor round_keys_r(key_exp_round_r - 1)(6) xor round_keys_r(key_exp_round_r - 1)(2) xor c_sbox(to_integer(unsigned(round_keys_r(key_exp_round_r - 1)(15))));
@@ -504,7 +504,7 @@ begin
             end if;
 
           ----------------------------------------------------------------------
-          -- ST_LOAD_CTR: Construct Counter Block [IV (96-bit) || CTR (32-bit)]
+          -- ST_LOAD_CTR: monta o bloco contador [IV (96 bits) || CTR (32 bits)]
           ----------------------------------------------------------------------
           when ST_LOAD_CTR =>
             -- Bytes 0..3: IV_0
@@ -525,13 +525,13 @@ begin
             v_ctr_block(10) := reg_iv_2_r(15 downto 8);
             v_ctr_block(11) := reg_iv_2_r(7 downto 0);
 
-            -- Bytes 12..15: 32-bit Big-Endian Counter (NIST SP 800-38A standard)
+            -- Bytes 12..15: contador Big-Endian de 32 bits (padrao NIST SP 800-38A)
             v_ctr_block(12) := std_logic_vector(cur_counter_r(31 downto 24));
             v_ctr_block(13) := std_logic_vector(cur_counter_r(23 downto 16));
             v_ctr_block(14) := std_logic_vector(cur_counter_r(15 downto 8));
             v_ctr_block(15) := std_logic_vector(cur_counter_r(7 downto 0));
 
-            -- Round 0: AddRoundKey
+            -- Rodada 0: AddRoundKey inicial
             for i in 0 to 15 loop
               state_matrix_r(i) <= v_ctr_block(i) xor round_keys_r(0)(i);
             end loop;
@@ -540,17 +540,17 @@ begin
             state_r     <= ST_ROUND_OP;
 
           ----------------------------------------------------------------------
-          -- ST_ROUND_OP: Iterative AES Rounds 1 to 10
+          -- ST_ROUND_OP: executa as rodadas iterativas 1 a 10 do AES-128
           ----------------------------------------------------------------------
           when ST_ROUND_OP =>
             if round_idx_r < 10 then
-              -- Rounds 1..9: SubBytes -> ShiftRows -> MixColumns -> AddRoundKey
+              -- Rodadas 1..9: SubBytes -> ShiftRows -> MixColumns -> AddRoundKey
               for i in 0 to 15 loop
                 state_matrix_r(i) <= mix_cols_s(i) xor round_keys_r(round_idx_r)(i);
               end loop;
               round_idx_r <= round_idx_r + 1;
             else
-              -- Round 10: SubBytes -> ShiftRows -> AddRoundKey (No MixColumns)
+              -- Rodada 10: SubBytes -> ShiftRows -> AddRoundKey (sem MixColumns)
               for i in 0 to 15 loop
                 keystream_r(i) <= shift_rows_s(i) xor round_keys_r(10)(i);
               end loop;
@@ -559,7 +559,7 @@ begin
             end if;
 
           ----------------------------------------------------------------------
-          -- ST_FETCH_REQ: Request 32-bit Word from Input BRAM (Port B)
+          -- ST_FETCH_REQ: solicita palavra de 32 bits na BRAM de entrada (Porta B)
           ----------------------------------------------------------------------
           when ST_FETCH_REQ =>
             if bytes_processed_r + to_unsigned(word_idx_r * 4, 32) < unsigned(reg_src_len_r) then
@@ -567,21 +567,21 @@ begin
               bram_in_en   <= '1';
               state_r      <= ST_FETCH_WAIT;
             else
-              -- Entire input stream processed
+              -- Todo o fluxo de entrada foi processado
               state_r <= ST_DONE;
             end if;
 
           ----------------------------------------------------------------------
-          -- ST_FETCH_WAIT: 1-Cycle Synchronous BRAM Read Latency
+          -- ST_FETCH_WAIT: aguarda 1 ciclo de latencia sincrona da BRAM
           ----------------------------------------------------------------------
           when ST_FETCH_WAIT =>
             state_r <= ST_WRITE_WORD;
 
           ----------------------------------------------------------------------
-          -- ST_WRITE_WORD: XOR Keystream with Ingress Data and Write to Output BRAM
+          -- ST_WRITE_WORD: aplica XOR com o keystream e grava na BRAM de saida
           ----------------------------------------------------------------------
           when ST_WRITE_WORD =>
-            -- Map 4 bytes of keystream into 32-bit word matching Cortex-A9 byte order
+            -- Empacota 4 bytes do keystream em little-endian para coincidir com o Cortex-A9
             v_keystream_word(7 downto 0)   := keystream_r(word_idx_r * 4 + 0);
             v_keystream_word(15 downto 8)  := keystream_r(word_idx_r * 4 + 1);
             v_keystream_word(23 downto 16) := keystream_r(word_idx_r * 4 + 2);
@@ -589,7 +589,7 @@ begin
 
             v_xor_data := bram_in_dout xor v_keystream_word;
 
-            -- Calculate remaining byte count to assign byte write enable mask
+            -- Calcula bytes restantes para definir a mascara de escrita parcial (we)
             v_rem_bytes := unsigned(reg_src_len_r) - (bytes_processed_r + to_unsigned(word_idx_r * 4, 32));
 
             bram_out_addr <= std_logic_vector(bytes_processed_r + to_unsigned(word_idx_r * 4, 32));
@@ -607,21 +607,21 @@ begin
             end if;
 
             if v_rem_bytes <= 4 then
-              -- Last word of the entire buffer processed
+              -- Ultima palavra do quadro processada
               bytes_processed_r <= unsigned(reg_src_len_r);
               state_r           <= ST_DONE;
             elsif word_idx_r < 3 then
               word_idx_r <= word_idx_r + 1;
               state_r    <= ST_FETCH_REQ;
             else
-              -- 128-bit block complete; increment block counter and start next
+              -- Bloco de 128 bits concluido; incrementa contador CTR para o proximo bloco
               bytes_processed_r <= bytes_processed_r + 16;
               cur_counter_r     <= cur_counter_r + 1;
               state_r           <= ST_LOAD_CTR;
             end if;
 
           ----------------------------------------------------------------------
-          -- ST_DONE: Signal Completion and Assert Interrupt
+          -- ST_DONE: sinaliza conclusao e ativa interrupcao se habilitada
           ----------------------------------------------------------------------
           when ST_DONE =>
             reg_status_r(0) <= '0'; -- BUSY = 0

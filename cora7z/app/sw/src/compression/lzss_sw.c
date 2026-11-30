@@ -1,6 +1,6 @@
 /**
  * @file lzss_sw.c
- * @brief High-Performance Zero-Dynamic-Allocation LZSS Compression Engine Implementation.
+ * @brief Implementacao do motor de compressao e descompressao LZSS sem alocacao dinamica.
  */
 
 #include "lzss_sw.h"
@@ -11,7 +11,7 @@ int lzss_compress(const uint8_t *src,
                   uint8_t *dst,
                   size_t *dst_len,
                   lzss_workspace_t *ws) {
-    (void)ws; /* Window lookup is performed in-place over src buffer */
+    (void)ws; /* A busca na janela ocorre diretamente sobre o buffer src */
 
     if (src == NULL || dst == NULL || dst_len == NULL) {
         return LZSS_ERR_INVALID_PARAM;
@@ -25,7 +25,7 @@ int lzss_compress(const uint8_t *src,
         return LZSS_ERR_BUFFER_OVERFLOW;
     }
 
-    /* 1. Write 16-bit uncompressed length header (Big-Endian network order) */
+    /* 1. Grava o cabecalho de 16 bits com o comprimento original (Big-Endian) */
     dst[0] = (uint8_t)((src_len >> 8) & 0xFFU);
     dst[1] = (uint8_t)(src_len & 0xFFU);
     size_t out_idx = 2U;
@@ -35,7 +35,7 @@ int lzss_compress(const uint8_t *src,
         return LZSS_SUCCESS;
     }
 
-    /* 2. Encode stream in 8-token flag chunks */
+    /* 2. Codifica o fluxo em blocos de 8 tokens precedidos por mascara de flags */
     size_t in_idx = 0U;
 
     while (in_idx < src_len) {
@@ -43,12 +43,12 @@ int lzss_compress(const uint8_t *src,
             return LZSS_ERR_BUFFER_OVERFLOW;
         }
 
-        /* Reserve 1 byte for 8-token flag bitmask */
+        /* Reserva 1 byte para a mascara de flags dos proximos 8 tokens */
         size_t flag_byte_idx = out_idx++;
         uint8_t flag_mask = 0U;
 
         for (int bit = 0; bit < 8 && in_idx < src_len; bit++) {
-            /* Determine sliding window bounds [win_start, in_idx) */
+            /* Limites da janela deslizante [win_start, in_idx) */
             size_t win_start = (in_idx > LZSS_WINDOW_SIZE) ? (in_idx - LZSS_WINDOW_SIZE) : 0U;
             size_t best_len = 0U;
             size_t best_dist = 0U;
@@ -58,7 +58,7 @@ int lzss_compress(const uint8_t *src,
                 max_search_len = LZSS_MAX_MATCH;
             }
 
-            /* Longest-match search within sliding history window */
+            /* Busca da maior correspondencia dentro da janela historica */
             if (max_search_len >= LZSS_MIN_MATCH) {
                 for (size_t cand = win_start; cand < in_idx; cand++) {
                     size_t match_len = 0U;
@@ -71,14 +71,14 @@ int lzss_compress(const uint8_t *src,
                         best_len = match_len;
                         best_dist = in_idx - cand;
                         if (best_len == max_search_len) {
-                            break; /* Reached maximum possible lookahead */
+                            break; /* Atingiu o limite maximo do lookahead */
                         }
                     }
                 }
             }
 
             if (best_len >= LZSS_MIN_MATCH) {
-                /* MATCH TOKEN: Set flag bit = 1, emit 2-byte token (dist-1, len-3) */
+                /* TOKEN DE CORRESPONDENCIA: bit de flag = 1, emite 2 bytes (dist-1, len-3) */
                 if (out_idx + 2U > max_dst) {
                     return LZSS_ERR_BUFFER_OVERFLOW;
                 }
@@ -87,7 +87,7 @@ int lzss_compress(const uint8_t *src,
                 dst[out_idx++] = (uint8_t)((best_len - LZSS_MIN_MATCH) & 0xFFU);
                 in_idx += best_len;
             } else {
-                /* LITERAL TOKEN: Flag bit = 0, emit single uncompressed byte */
+                /* TOKEN LITERAL: bit de flag = 0, emite 1 byte sem compressao */
                 if (out_idx + 1U > max_dst) {
                     return LZSS_ERR_BUFFER_OVERFLOW;
                 }
@@ -113,7 +113,7 @@ int lzss_decompress(const uint8_t *src,
         return LZSS_ERR_INVALID_PARAM;
     }
 
-    /* 1. Parse 16-bit uncompressed length header */
+    /* 1. Le o cabecalho de 16 bits com o comprimento original */
     uint16_t expected_orig_len = (uint16_t)(((uint16_t)src[0] << 8) | src[1]);
     size_t max_dst = *dst_len;
 
@@ -129,13 +129,13 @@ int lzss_decompress(const uint8_t *src,
     size_t in_idx = 2U;
     size_t out_idx = 0U;
 
-    /* 2. Decode 8-token flag chunks */
+    /* 2. Decodifica blocos de 8 tokens guiados pela mascara de flags */
     while (out_idx < (size_t)expected_orig_len && in_idx < src_len) {
         uint8_t flag_mask = src[in_idx++];
 
         for (int bit = 0; bit < 8 && out_idx < (size_t)expected_orig_len; bit++) {
             if ((flag_mask & (1U << bit)) != 0U) {
-                /* MATCH TOKEN */
+                /* TOKEN DE CORRESPONDENCIA */
                 if (in_idx + 2U > src_len) {
                     return LZSS_ERR_CORRUPT_DATA;
                 }
@@ -143,19 +143,19 @@ int lzss_decompress(const uint8_t *src,
                 size_t len = (size_t)src[in_idx++] + LZSS_MIN_MATCH;
 
                 if (dist > out_idx) {
-                    return LZSS_ERR_CORRUPT_DATA; /* Distance points before start of stream */
+                    return LZSS_ERR_CORRUPT_DATA; /* Distancia aponta antes do inicio do fluxo */
                 }
                 if (out_idx + len > (size_t)expected_orig_len) {
-                    return LZSS_ERR_CORRUPT_DATA; /* Match exceeds declared stream size */
+                    return LZSS_ERR_CORRUPT_DATA; /* Correspondencia ultrapassa o tamanho declarado */
                 }
 
-                /* Copy byte-by-byte to correctly resolve overlapping RLE-style runs */
+                /* Copia byte a byte para resolver corretamente sobreposicoes estilo RLE */
                 for (size_t k = 0U; k < len; k++) {
                     dst[out_idx] = dst[out_idx - dist];
                     out_idx++;
                 }
             } else {
-                /* LITERAL TOKEN */
+                /* TOKEN LITERAL */
                 if (in_idx >= src_len) {
                     return LZSS_ERR_CORRUPT_DATA;
                 }

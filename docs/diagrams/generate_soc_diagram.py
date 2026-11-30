@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-generate_soc_diagram.py: High-Resolution Heterogeneous SoC Architectural Diagram Generator
-Outputs publication-quality PNG, JPG, and PDF diagrams for the DELT UFMG deliverable.
+generate_soc_diagram.py: Gerador de diagramas arquiteturais em alta resolução (3200x1800)
+para o SoC heterogêneo Digilent Cora Z7-10 + ESP32 (saídas PNG, JPG e PDF via pycairo).
 """
 
 import math

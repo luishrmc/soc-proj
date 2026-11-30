@@ -1,6 +1,7 @@
 /**
  * @file spi_injector_master.c
- * @brief High-speed SPI Master driver for ESP32 synthetic data injection.
+ * @brief Driver SPI Master (VSPI Mode 0) para injecao de quadros de telemetria
+ *        de 1035 bytes do ESP32 para a Cora Z7-10 com leitura de ACK (0x81).
  */
 
 #include "spi_injector_master.h"
@@ -17,7 +18,7 @@ static const char *TAG = "SPI_MASTER";
 static spi_device_handle_t s_spi_dev = NULL;
 static bool s_is_initialized = false;
 
-/* Pre-allocated DMA-capable buffers */
+/* Buffers estaticos pre-alocados em memoria apta para DMA */
 static DMA_ATTR uint8_t s_dma_tx_buf[sizeof(TelemetryFrame) + 32];
 static DMA_ATTR uint8_t s_dma_rx_buf[sizeof(TelemetryFrame) + 32];
 
@@ -45,17 +46,17 @@ esp_err_t spi_injector_init(int sclk_pin, int mosi_pin, int miso_pin, int cs_pin
         return ret;
     }
 
-    /* Configure CS pin pull-up so it defaults high (inactive) */
+    /* Pull-up interno no CS para manter nivel alto (inativo) antes da transacao */
     gpio_set_pull_mode((gpio_num_t)cs_pin, GPIO_PULLUP_ONLY);
 
     spi_device_interface_config_t devcfg = {
         .clock_speed_hz = clock_speed_hz,
-        .mode = 0,                  /* Mode 0: CPOL=0, CPHA=0 */
-        .spics_io_num = cs_pin,     /* Hardware CS control */
+        .mode = 0,                  /* VSPI Mode 0: CPOL=0, CPHA=0 (MSB primeiro) */
+        .spics_io_num = cs_pin,     /* Controle de CS por hardware */
         .queue_size = 4,
-        .flags = 0,                 /* Full-duplex simultaneous TX/RX */
-        .cs_ena_pretrans = 2,       /* CS active 2 SPI clock cycles before SCK */
-        .cs_ena_posttrans = 2,      /* CS active 2 SPI clock cycles after SCK */
+        .flags = 0,                 /* Transferencia full-duplex simultanea TX/RX */
+        .cs_ena_pretrans = 2,       /* CS ativo 2 ciclos de clock SPI antes do SCK */
+        .cs_ena_posttrans = 2,      /* CS ativo 2 ciclos de clock SPI apos o SCK */
     };
 
     ret = spi_bus_add_device(SPI3_HOST, &devcfg, &s_spi_dev);
@@ -79,34 +80,34 @@ void spi_injector_build_frame(TelemetryFrame *frame, uint8_t pkt_type, uint16_t 
 
     uint8_t *raw = (uint8_t *)frame;
 
-    /* 8-byte Header */
+    /* Cabecalho de 8 bytes */
     frame->preamble = SPI_FRAME_PREAMBLE;
     frame->pkt_type = pkt_type;
     frame->seq_id = htons(seq_id);
     frame->payload_len = htons(len);
     frame->reserved_align = 0;
 
-    /* Payload: bytes 8 .. 8+len-1 */
+    /* Payload nos bytes 8 .. 8+len-1 (1024 B no contrato ADR-020) */
     if (payload != NULL) {
         memcpy(frame->payload, payload, len);
     } else {
-        /* Deterministic incremental pattern: 0x00, 0x01, ..., 0xN */
+        /* Padrao incremental deterministico: 0x00, 0x01, ..., 0xFF */
         for (uint16_t i = 0; i < len; i++) {
             frame->payload[i] = (uint8_t)(i & 0xFFU);
         }
     }
 
-    /* Compute CRC-16-CCITT over Header (8) + Payload (len) = 8 + len bytes */
+    /* Calcula CRC-16-CCITT sobre cabecalho (8 B) + payload (len B) */
     uint16_t crc = compute_crc16_ccitt((const uint8_t *)frame, 8U + (size_t)len);
 
-    /* Store CRC-16 in Big-Endian at offset 8 + len */
+    /* Grava CRC-16 em Big-Endian no deslocamento 8 + len */
     raw[8U + (size_t)len] = (uint8_t)((crc >> 8) & 0xFFU);
     raw[8U + (size_t)len + 1U] = (uint8_t)(crc & 0xFFU);
 
-    /* Store EOF Delimiter (0x5A) at offset 8 + len + 2 */
+    /* Grava delimitador EOF (0x5A) no deslocamento 8 + len + 2 */
     raw[8U + (size_t)len + 2U] = SPI_FRAME_EOF_DELIM;
 
-    /* Synchronize struct members for inspection and logging */
+    /* Sincroniza campos da struct para inspecao e log */
     frame->crc16 = htons(crc);
     frame->eof_delim = SPI_FRAME_EOF_DELIM;
 }
@@ -146,7 +147,7 @@ esp_err_t spi_injector_transfer_frame(const TelemetryFrame *tx_frame, TelemetryF
     memset(s_dma_rx_buf, 0, tx_bytes);
 
     spi_transaction_t trans = {
-        .length = tx_bytes * 8, /* Transaction length in bits */
+        .length = tx_bytes * 8, /* Comprimento da transacao em bits (1035 * 8 = 8280 bits) */
         .tx_buffer = s_dma_tx_buf,
         .rx_buffer = s_dma_rx_buf,
     };
@@ -158,16 +159,16 @@ esp_err_t spi_injector_transfer_frame(const TelemetryFrame *tx_frame, TelemetryF
     }
 
     if (rx_ack_frame != NULL) {
-        /* Provide 1000 us turnaround for Cora Z7 PS to drain FIFO, verify CRC, and stage ACK in DTR */
+        /* Aguarda 1000 us para o PS da Cora Z7 drenar a FIFO, validar o CRC e carregar o ACK no DTR */
         esp_rom_delay_us(1000);
 
-        /* Expected ACK packet length: 15 bytes (8B header + 4B payload + 2B CRC + 1B EOF) + 5B margin */
+        /* Tamanho esperado do ACK (0x81): 15 B (8 B cabecalho + 4 B payload + 2 B CRC + 1 B EOF) + 5 B margem */
         size_t ack_bytes = 20U;
         memset(s_dma_tx_buf, 0, ack_bytes);
         memset(s_dma_rx_buf, 0, sizeof(TelemetryFrame));
 
         spi_transaction_t ack_trans = {
-            .length = ack_bytes * 8, /* 20 * 8 = 160 bits */
+            .length = ack_bytes * 8, /* 20 * 8 = 160 bits para leitura do ACK */
             .tx_buffer = s_dma_tx_buf,
             .rx_buffer = s_dma_rx_buf,
         };
@@ -180,7 +181,7 @@ esp_err_t spi_injector_transfer_frame(const TelemetryFrame *tx_frame, TelemetryF
 
         memcpy(rx_ack_frame, s_dma_rx_buf, sizeof(TelemetryFrame));
 
-        /* If dynamic ACK layout was received, sync crc16 and eof_delim in struct */
+        /* Quando o ACK dinamico e localizado, sincroniza crc16 e eof_delim na struct */
         size_t offset = 0;
         uint16_t plen = 0;
         if (find_ack_frame_offset(s_dma_rx_buf, sizeof(TelemetryFrame), &offset, &plen)) {
@@ -198,7 +199,7 @@ bool spi_injector_validate_ack(const TelemetryFrame *ack_frame, uint16_t expecte
 
     const uint8_t *buf = (const uint8_t *)ack_frame;
 
-    /* Scan up to first 4 bytes for preamble in case of any clock alignment offset */
+    /* Varre ate os 4 primeiros bytes pelo preambulo 0xA5 + 0x81 caso haja deslocamento de clock */
     size_t offset = 0;
     uint16_t plen = 0;
     if (find_ack_frame_offset(buf, sizeof(TelemetryFrame), &offset, &plen)) {
@@ -218,7 +219,7 @@ bool spi_injector_validate_ack(const TelemetryFrame *ack_frame, uint16_t expecte
         }
     }
 
-    /* Fallback check for fixed-capacity frame */
+    /* Verificacao alternativa para quadro de capacidade fixa */
     if (ack_frame->eof_delim == SPI_FRAME_EOF_DELIM &&
         ack_frame->preamble == SPI_FRAME_PREAMBLE &&
         ack_frame->pkt_type == SPI_PKT_TYPE_ACK &&

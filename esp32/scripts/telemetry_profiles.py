@@ -1,7 +1,8 @@
-"""Pure synthetic telemetry profile generators for ESP32 Embedded Dataset.
+"""Geradores sinteticos de perfis de entropia para o dataset em flash do ESP32.
 
-Produces 16-byte packed little-endian Telemetry Records (64 records = 1024-byte
-Telemetry Frame payload) across Quiescent, Dynamic, and Chaotic Entropy Profiles.
+Produz registros empacotados de 16 bytes em little-endian (64 registros =
+payload fixo de 1024 bytes por quadro, conforme ADR-020) nos perfis
+Quiescent, Dynamic e Chaotic.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import Any, NamedTuple
 RECORD_FORMAT = "<IhhhhHH"
 RECORD_SIZE = 16
 RECORDS_PER_FRAME = 64
-PAYLOAD_SIZE = RECORD_SIZE * RECORDS_PER_FRAME  # 1024 bytes (ADR-020)
+PAYLOAD_SIZE = RECORD_SIZE * RECORDS_PER_FRAME  # 1024 bytes fixos por quadro (ADR-020)
 
 _INT16_MIN = -32768
 _INT16_MAX = 32767
@@ -28,7 +29,7 @@ _UINT32_MAX = 0xFFFFFFFF
 
 
 class EntropyProfile(IntEnum):
-    """Statistical entropy regime governing Telemetry Frame payload redundancy."""
+    """Regime estatistico de entropia que governa a redundancia do payload."""
 
     QUIESCENT = 0
     DYNAMIC = 1
@@ -36,12 +37,12 @@ class EntropyProfile(IntEnum):
 
     @property
     def label(self) -> str:
-        """Return canonical GLOSSARY.md title-case profile name."""
+        """Retorna o nome canonico do perfil em Title Case conforme GLOSSARY.md."""
         return _PROFILE_LABELS[self]
 
     @property
     def key(self) -> str:
-        """Return lowercase JSON configuration key for this profile."""
+        """Retorna a chave JSON em minusculas correspondente a este perfil."""
         return _PROFILE_LABELS[self].lower()
 
 
@@ -53,7 +54,7 @@ _PROFILE_LABELS: dict[EntropyProfile, str] = {
 
 
 class TelemetryRecord(NamedTuple):
-    """Canonical 16-byte packed little-endian Telemetry Record."""
+    """Registro canonico de telemetria empacotado em 16 bytes little-endian."""
 
     timestamp_ms: int
     temp_c_x100: int
@@ -64,7 +65,7 @@ class TelemetryRecord(NamedTuple):
     status_flags: int
 
     def pack(self) -> bytes:
-        """Serialize record into 16 packed little-endian bytes."""
+        """Serializa o registro em 16 bytes empacotados em little-endian."""
         return struct.pack(
             RECORD_FORMAT,
             self.timestamp_ms,
@@ -166,7 +167,7 @@ def _validate_int_bounds(
 
 
 def merge_profile_config(overrides: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
-    """Merge optional profile parameter overrides with defaults and validate invariants."""
+    """Mescla sobrescritas opcionais com os padroes e valida invariantes de faixa."""
     merged = deepcopy(DEFAULT_PROFILE_CONFIG)
     if overrides is None:
         return merged
@@ -224,7 +225,7 @@ def merge_profile_config(overrides: dict[str, Any] | None = None) -> dict[str, d
 
 
 def load_profile_config(config_path: str | Path | None) -> dict[str, dict[str, Any]]:
-    """Load and validate an optional JSON configuration file."""
+    """Carrega e valida um arquivo JSON opcional de configuracao de perfis."""
     if config_path is None:
         return merge_profile_config(None)
 
@@ -242,6 +243,7 @@ def load_profile_config(config_path: str | Path | None) -> dict[str, dict[str, A
     return merge_profile_config(parsed)
 
 
+# Perfil Quiescent: baixa entropia com jitter minimo (+/-1) para alta compressibilidade
 def _generate_quiescent_records(
     frame_index: int, rng: random.Random, cfg: dict[str, Any]
 ) -> list[TelemetryRecord]:
@@ -268,6 +270,7 @@ def _generate_quiescent_records(
     return records
 
 
+# Perfil Dynamic: entropia media com senoides de temperatura/vibracao e queda de Vcc sob carga
 def _generate_dynamic_records(
     frame_index: int, rng: random.Random, cfg: dict[str, Any]
 ) -> list[TelemetryRecord]:
@@ -314,6 +317,7 @@ def _generate_dynamic_records(
     return records
 
 
+# Perfil Chaotic: alta entropia com amostragem uniforme em toda a faixa de cada campo
 def _generate_chaotic_records(
     frame_index: int, rng: random.Random, cfg: dict[str, Any]
 ) -> list[TelemetryRecord]:
@@ -347,7 +351,7 @@ def generate_frame_payload(
     rng: random.Random,
     config: dict[str, dict[str, Any]] | None = None,
 ) -> bytes:
-    """Synthesize a fixed 1024-byte Telemetry Frame payload (64 packed records)."""
+    """Sintetiza um payload fixo de 1024 bytes (64 registros empacotados de 16 B)."""
     if frame_index < 0:
         raise ValueError(f"frame_index must be >= 0, got {frame_index}")
 
@@ -365,7 +369,7 @@ def generate_dataset(
     frames_per_profile: int = 10,
     config: dict[str, dict[str, Any]] | None = None,
 ) -> list[tuple[EntropyProfile, bytes]]:
-    """Generate the ordered Embedded Dataset across Quiescent, Dynamic, and Chaotic profiles."""
+    """Gera o dataset ordenado nos perfis Quiescent, Dynamic e Chaotic com seed deterministico."""
     if not isinstance(frames_per_profile, int) or isinstance(frames_per_profile, bool):
         raise ValueError("frames_per_profile must be an integer")
     if frames_per_profile < 1:

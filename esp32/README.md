@@ -1,91 +1,77 @@
-# Synthetic SPI Telemetry Injector Harness (ESP32)
-## Firmware for ESP32-WROOM (ESP-IDF v6.1 @ 240 MHz)
+# Injetor Sintetico de Telemetria SPI (ESP32)
 
-This directory contains the firmware and build-time Python generator for the **ESP32-WROOM** hardware-in-the-loop (HIL) injector, operating as an SPI Mode 0 master transmitting fixed 1024-byte `Telemetry Frame`s to the Digilent Cora Z7-10 (Xilinx Zynq-7010).
+O modulo `esp32/` implementa o firmware ESP-IDF v6.1 para ESP32-WROOM (240 MHz) e o gerador Python em tempo de compilacao que alimentam a placa Digilent Cora Z7-10 (Zynq-7010) via barramento SPI (Serial Peripheral Interface) em Mode 0. O sistema atua como mestre SPI deterministico no controlador VSPI (Virtual SPI, `SPI3_HOST`), transmitindo rajadas de quadros de 1035 bytes com payload fixo de 1024 bytes conforme definido na [ADR-020](../docs/adr/0020-fixed-1024b-benchmark-payload.md) e no [GLOSSARY.md](../GLOSSARY.md).
 
-> [!NOTE]
-> **Architecture Alignment ([ADR-020](../docs/adr/0020-fixed-1024b-benchmark-payload.md) & [GLOSSARY.md](../GLOSSARY.md)):**
-> All external LEDs and buttons (`ui_controller`) have been removed. The ESP32 connects directly to the Cora Z7 over SPI + a single falling-edge trigger line (`GPIO 32`), streaming a flash-resident `Embedded Dataset` generated at build time by [`esp32/scripts/generate_telemetry.py`](scripts/generate_telemetry.py).
+Sem botoes ou LEDs externos, o ESP32 conecta-se diretamente ao header J7 e ao pino PMOD JA1 da Cora Z7 por fios ponto a ponto. Quando o Zynq-7010 emite um pulso ativo baixo de 30 ms em PMOD JA1 (`Y18`), a interrupcao de borda de descida no GPIO 32 (General-Purpose Input/Output) libera uma rajada completa do dataset armazenado em memoria flash `.rodata`.
 
----
+## Inventario de Subdiretorios e Configuracao
 
-## 1. Operational Role & Build-Time Python Generator
+| Caminho | Responsabilidade | Ponto de Integracao |
+| :--- | :--- | :--- |
+| [`main/`](main/README.md) | Firmware C11 do mestre VSPI Mode 0, controle de DMA e disparo por GPIO 32 | Consome `telemetry_dataset.h/.c` e transmite para o header J7 da Cora Z7 |
+| [`scripts/`](scripts/README.md) | Geracao deterministica dos perfis `Quiescent`, `Dynamic` e `Chaotic` em Python | Executado pelo CMake durante `idf.py build` antes da compilacao C |
+| [`CMakeLists.txt`](CMakeLists.txt) | Definicao do projeto ESP-IDF e registro do componente `main` | Invoca `idf.py build` para gerar e ligar o binario final |
+| [`sdkconfig.defaults`](sdkconfig.defaults) | Parametros padrao de clock SPI, intervalos de rajada e seed do dataset | Carregado na configuracao inicial do alvo `esp32` |
 
-* **Python Synthetic Telemetry Generator ([`scripts/`](scripts/)):**
-  * [`telemetry_profiles.py`](scripts/telemetry_profiles.py) synthesizes packed 16-byte `Telemetry Record`s (`timestamp_ms`, `temp_c_x100`, `vib_x`, `vib_y`, `vib_z`, `vcc_mv`, `status_flags`) across three `Entropy Profile`s: **`Quiescent`** (low entropy), **`Dynamic`** (medium entropy), and **`Chaotic`** (high entropy).
-  * [`generate_telemetry.py`](scripts/generate_telemetry.py) emits `telemetry_dataset.{h,c}` automatically during `idf.py build` via CMake `add_custom_command`, storing `g_telemetry_dataset` (`30` frames = `10` per profile by default, deterministic `--seed 42`) in immutable flash `.rodata`.
-  * [`test_generate_telemetry.py`](scripts/test_generate_telemetry.py) verifies binary packing, `1024`-byte payload sizing, determinism, entropy/compressibility ordering, JSON overrides, and C11 header syntax.
-* **Bus Configuration:** Hardware SPI Master (`SPI3_HOST` / VSPI) in **Mode 0** (`CPOL=0`, `CPHA=0`, MSB-First) at `2 MHz` default (`CONFIG_ESP32_SPI_CLOCK_HZ`, configurable up to `25 MHz`).
-* **Fixed Payload Contract (ADR-020):** `pkt_type = 0x02` (`SPI_PKT_TYPE_TELEMETRY`), fixed **`1024`-byte** payload (`64` × `16`-byte `Telemetry Record`s), `1035` bytes total on wire.
-* **Hardware Trigger (`GPIO 32`):** [`trigger_gpio.c`](main/trigger_gpio.c) configures `GPIO 32` (`GPIO_INTR_NEGEDGE`, internal pull-up, `50 ms` ISR lockout) to detect the `30 ms` active-low pulse from Cora Z7 PMOD JA1 (`Y18`) and dispatch one paced burst (`30 ms` inter-frame gap default) with monotonic `seq_id` and full-duplex ACK validation.
-* **Kconfig Options ([`main/Kconfig.projbuild`](main/Kconfig.projbuild)):** Configure SPI clock, inter-frame gap, trigger lockout, dataset seed/frames per profile, optional `CONFIG_ESP32_AUTO_TRIGGER_FALLBACK` (disabled by default), and non-blocking UART debug commands (`'t'` to trigger a burst, `'s'` for status).
+## Arquitetura de Comunicacao e Disparo
 
----
+A comunicacao fisica utiliza o controlador `SPI3_HOST` (VSPI) em Mode 0 (`CPOL=0`, `CPHA=0`, bit mais significativo primeiro) a 2 MHz por padrao (`CONFIG_ESP32_SPI_CLOCK_HZ`, configuravel ate 25 MHz via `Kconfig`). Cada quadro carrega `pkt_type = 0x02` (`SPI_PKT_TYPE_TELEMETRY`) e 64 registros empacotados de 16 bytes, totalizando 1024 bytes de carga util e 1035 bytes no fio.
 
-## 2. Binary SPI Frame Wire Specification
+Apos cada transmissao de 1035 bytes via DMA (Direct Memory Access), o firmware aguarda 1000 us para o Processing System (PS) da Cora Z7 drenar a FIFO, verificar o CRC-16-CCITT (Cyclic Redundancy Check de 16 bits, polinomio `0x1021`) e posicionar a resposta no registrador de transmissao. Em seguida, o mestre executa uma leitura sincrona de 20 bytes para capturar e validar o quadro de confirmacao ACK (`0x81`) com o mesmo `seq_id` e delimitador final `0x5A`.
 
-Every frame clocked over the physical SPI bus adheres to [`main/spi_frame.h`](main/spi_frame.h):
+O disparo das rajadas ocorre por borda de descida (`GPIO_INTR_NEGEDGE`) no GPIO 32 com pull-up interno e janela de bloqueio (`lockout`) de 50 ms contra repique eletrico. Para depuracao em bancada, o console UART (Universal Asynchronous Receiver-Transmitter) aceita os comandos nao bloqueantes `t` (disparo manual de rajada) e `s` (impressao de contadores).
+
+## Contrato Binario do Quadro SPI (1035 Bytes)
+
+Todo quadro transmitido no barramento segue o layout empacotado de [`main/spi_frame.h`](main/spi_frame.h):
 
 ```text
  0                   1                   2                   3
  0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-| Preamble 0xA5 | Pkt Type 0x02 |       Sequence ID (15:0)      | [0..3]
+| Preambulo 0xA5| Tipo Pkt 0x02 |       Sequence ID (15:0)      | [0..3]
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|   Payload Length (0x0400)     |   Reserved Padding (0x0000)   | [4..7]
+|   Payload Length (0x0400)     |   Padding Alinhamento (0x0000)| [4..7]
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|         64 x 16-byte Telemetry Records (1024 B aligned)       | [8..1031]
+|       64 x Registros de Telemetria de 16 B (1024 B)           | [8..1031]
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|       CRC-16-CCITT (15:0)     | EOF Delim 0x5A|                 [1032..1034]
+|       CRC-16-CCITT (15:0)     | Delim EOF 0x5A|                 [1032..1034]
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 ```
 
-**Total Wire Size:** `8` (Header) + `1024` (Payload) + `3` (Trailer) = **`1035` Bytes**.
+Os 8 bytes de cabecalho somam-se aos 1024 bytes de payload alinhados em 32 bits e aos 3 bytes de trailer (2 bytes de CRC-16 em Big-Endian e 1 byte de fim de quadro `0x5A`), fechando exatamente 1035 bytes por quadro.
 
----
+## Mapeamento Fisico de Pinos
 
-## 3. Physical Hardware Pinout Mapping
-
-| Signal Function | ESP32 GPIO | Cora Z7 Header / Pin | Electrical Standard | Description |
+| Sinal | GPIO ESP32 | Pino Cora Z7 | Padrao Eletrico | Funcao |
 | :--- | :---: | :---: | :---: | :--- |
-| **SPI SCLK** | **GPIO 18** | **Header J7 Pin 3 (`H15`)** | LVCMOS33 | SPI Master Clock (`2 MHz` default, up to `25 MHz`) |
-| **SPI MOSI** | **GPIO 23** | **Header J7 Pin 4 (`T12`)** | LVCMOS33 | Master-Out Slave-In `Telemetry Frame` stream |
-| **SPI MISO** | **GPIO 19** | **Header J7 Pin 1 (`W15`)** | LVCMOS33 | Master-In Slave-Out ACK response (`0x81`) |
-| **SPI SS_N** | **GPIO 5** | **Header J7 Pin 5 (`F16`)** | LVCMOS33 | Active-Low Hardware Slave Select |
-| **TRIGGER** | **GPIO 32** | **PMOD JA Pin 1 (`Y18`)** | LVCMOS33 | Falling-edge burst trigger from Cora Z7 PS EMIO |
-| **GROUND** | **GND** | **Header J7 Pin 6 (`GND`)** | --- | Common Ground Reference |
+| **SPI SCLK** | **GPIO 18** | **Header J7 Pino 3 (`H15`)** | LVCMOS33 | Clock do mestre SPI (2 MHz padrao, ate 25 MHz) |
+| **SPI MOSI** | **GPIO 23** | **Header J7 Pino 4 (`T12`)** | LVCMOS33 | Fluxo de quadros de telemetria (Master-Out Slave-In) |
+| **SPI MISO** | **GPIO 19** | **Header J7 Pino 1 (`W15`)** | LVCMOS33 | Resposta ACK `0x81` do slave (Master-In Slave-Out) |
+| **SPI SS_N** | **GPIO 5** | **Header J7 Pino 5 (`F16`)** | LVCMOS33 | Selecao de slave ativa em nivel baixo |
+| **TRIGGER** | **GPIO 32** | **PMOD JA Pino 1 (`Y18`)** | LVCMOS33 | Disparo por borda de descida enviado pelo PS EMIO |
+| **GROUND** | **GND** | **Header J7 Pino 6 (`GND`)** | Referencia | Referencia comum de terra |
 
----
+## Fluxo de Teste, Compilacao e Gravacao
 
-## 4. Build, Test, Flash & Monitor Instructions
+Execute os testes unitarios do gerador Python no host antes de compilar o firmware:
 
-### Step 1: Run Host Python Generator Unit Tests
 ```bash
 python3 -m unittest discover -s esp32/scripts -v
 ```
 
-### Step 2: Build ESP-IDF Firmware (Auto-Generates `Embedded Dataset`)
+Compile o firmware no ambiente ESP-IDF (o comando `idf.py build` gera `telemetry_dataset.h` e `telemetry_dataset.c` automaticamente via CMake):
+
 ```bash
 cd esp32
 idf.py set-target esp32
 idf.py build
 ```
 
-### Step 3: Flash and Launch Serial Monitor (`/dev/ttyACM0`)
+Grave a imagem na placa pela porta serial `/dev/ttyACM0` e acompanhe a inicializacao no monitor:
+
 ```bash
 idf.py -p /dev/ttyACM0 flash monitor
 ```
 
-### Verified Serial Monitor Output Format (`out/esp32_verify.log`)
-```text
-I (310) TRIGGER_GPIO: Armed GPIO 32 (NEGEDGE, internal pull-up, lockout=50 ms, level=1)
-I (320) ESP32_MASTER: ============================================================
-I (328) ESP32_MASTER:   ESP32 SPI Master Telemetry Injector (ADR-020 / 1024 B)
-I (335) ESP32_MASTER: ============================================================
-I (342) ESP32_MASTER: VSPI Bus   : SCK=18 MOSI=23 MISO=19 CS=5 Mode 0 @ 2000000 Hz
-I (349) ESP32_MASTER: Dataset    : 30 frames (10/profile: Quiescent, Dynamic, Chaotic)
-I (357) ESP32_MASTER: Frame Spec : pkt_type=0x02 payload=1024 B (64 records x 16 B) wire=1035 B seed=42
-I (366) ESP32_MASTER: Pacing     : inter-frame gap=30 ms | GPIO 32 lockout=50 ms (level=1)
-I (374) ESP32_MASTER: UART Debug : enabled (send 't' to trigger burst, 's' for stats)
-I (382) ESP32_MASTER: Auto-Trig  : disabled (armed for GPIO 32 falling-edge trigger)
-```
+Durante o boot, o monitor serial imprime o resumo do barramento VSPI, o total de 30 quadros em flash (10 por perfil com `seed=42`), o intervalo entre quadros de 30 ms e o nivel logico em repouso (`level=1`) do GPIO 32 armado para o disparo.

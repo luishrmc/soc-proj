@@ -1,9 +1,9 @@
 /**
  * @file axi_io.h
- * @brief Memory-Mapped I/O and Cache Coherency Abstraction for AXI Drivers.
+ * @brief Abstracao de E/S mapeada em memoria (MMIO) e coerencia de cache para drivers AXI.
  *
- * Provides direct zero-overhead hardware mapping on ARM Cortex-A9 (Xilinx BSP)
- * and mock hook bindings for host unit testing with 100% test coverage.
+ * Mapeia acessos diretos no ARM Cortex-A9 (BSP Xilinx) e fornece ganchos de
+ * simulacao (host_mock_read32/write32) para testes unitarios nativos em host.
  */
 
 #ifndef AXI_IO_H
@@ -27,7 +27,7 @@
 extern "C" {
 #endif
 
-/* Host Mock Hooks */
+/* Ganchos de simulacao (mock) para execucao em host */
 uint32_t host_mock_read32(uintptr_t addr);
 void     host_mock_write32(uintptr_t addr, uint32_t val);
 

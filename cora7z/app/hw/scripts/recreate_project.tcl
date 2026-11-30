@@ -1,20 +1,20 @@
 # ==============================================================================
-# recreate_project.tcl: Deterministic Vivado Project & Hardware Platform Builder
-# Target: Digilent Cora Z7-10 (XC7Z010-1CLG400C)
-# Authors: Antigravity AI / Luis H. R. M. C.
+# recreate_project.tcl: Construtor deterministico do projeto Vivado e plataforma
+# Alvo: Digilent Cora Z7-10 (XC7Z010-1CLG400C)
+# Autores: Antigravity AI / Luis H. R. M. C.
 #
-# Standard Architecture (ADR-011, ADR-012, ADR-017):
-#   - Processing System 7 (ARM Cortex-A9 Core 0 @ 667 MHz, FCLK0=50M, FCLK1=100M)
-#   - Dedicated Slave AXI Quad SPI Core (@ 0x41E00000) on Header J7
-#   - EMIO GPIO 1-bit autonomous hardware burst trigger on PMOD JA1 (Y18)
-#   - LZSS Dictionary Compression Accelerator (@ 0x43C00000) with True Dual-Port BRAM
-#   - AES-128-CTR Cryptographic Accelerator (@ 0x43C10000) with True Dual-Port BRAM
-#   - 4x True Dual-Port Block RAM buffers with AXI BRAM Controllers:
+# Arquitetura padrao (ADR-011, ADR-012, ADR-017):
+#   - Processing System 7 (ARM Cortex-A9 Core 0 a 667 MHz, FCLK0=50M, FCLK1=100M)
+#   - AXI Quad SPI escravo dedicado (0x41E00000) no Header J7
+#   - EMIO GPIO de 1 bit para disparo autonomo de rajadas no PMOD JA1 (Y18)
+#   - Acelerador de compressao LZSS (0x43C00000) com BRAM True Dual-Port
+#   - Acelerador criptografico AES-128-CTR (0x43C10000) com BRAM True Dual-Port
+#   - 4x buffers Block RAM True Dual-Port com controladores AXI BRAM:
 #       * LZSS In:   0x40000000 [8 KB]
 #       * LZSS Out:  0x40002000 [8 KB]
 #       * AES In:    0x40010000 [8 KB]
 #       * AES Out:   0x40012000 [8 KB]
-#   - Full automated implementation to bitstream and export to cora7z_top.xsa
+#   - Implementacao completa ate o bitstream e exportacao para cora7z_top.xsa
 # ==============================================================================
 
 set script_dir [file dirname [file normalize [info script]]]

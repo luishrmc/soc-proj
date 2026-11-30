@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-launch_app.py: Program FPGA bitstream and launch firmware on Cora Z7-10.
-Uses Vitis 2026.1 Python XSDB API with FSBL initialization.
+launch_app.py: Grava o bitstream da FPGA e executa o firmware na Cora Z7-10.
+Utiliza a API Python XSDB do Vitis 2026.1 com inicializacao via FSBL.
 """
 
 import sys
 import time
 from pathlib import Path
 
-# Identify repository root
+# Localiza a raiz do repositorio
 repo_root = Path(__file__).resolve().parents[4]
 
 try:
@@ -33,13 +33,13 @@ s = xsdb.start_debug_session()
 s.connect()
 print("[1/6] Connected to hw_server.")
 
-# Target 2: Cortex-A9 #0
+# Alvo 2: ARM Cortex-A9 Nucleo 0
 s.targets(2)
 print("[2/6] Resetting system...")
 s.rst("-s")
 time.sleep(1)
 
-# Target 4: FPGA
+# Alvo 4: FPGA (logica programavel)
 if bitstream.is_file():
     s.targets(4)
     print("[3/6] Programming FPGA bitstream...")
@@ -48,7 +48,7 @@ if bitstream.is_file():
 else:
     print(f"[3/6] Bitstream '{bitstream.name}' not found; keeping active FPGA fabric configuration.")
 
-# Target 2: Cortex-A9 #0
+# Alvo 2: ARM Cortex-A9 Nucleo 0 (inicializacao de DDR e clocks via FSBL)
 s.targets(2)
 print("[4/6] Downloading FSBL to initialize DDR and clocks...")
 s.dow(str(fsbl_elf))

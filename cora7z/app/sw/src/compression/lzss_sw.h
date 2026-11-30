@@ -1,10 +1,10 @@
 /**
  * @file lzss_sw.h
- * @brief High-Performance Zero-Dynamic-Allocation LZSS Compression Engine for ARM Cortex-A9.
+ * @brief Motor de compressao e descompressao LZSS sem alocacao dinamica para ARM Cortex-A9.
  *
- * Implements a sliding-window LZSS compressor and decompressor optimized for
- * embedded telemetry frames (64 B to 1024 B). Adheres to MISRA-C guidelines
- * with zero heap allocation (malloc-free) and 32-bit D-cache alignment.
+ * Implementa um compressor e descompressor LZSS por janela deslizante para quadros
+ * de telemetria (64 B a 1024 B), sem uso de heap (malloc) e com alinhamento de
+ * 32 bits para a cache D-cache.
  */
 
 #ifndef LZSS_SW_H
@@ -18,42 +18,42 @@
 extern "C" {
 #endif
 
-/* Return Status Codes */
+/* Codigos de retorno de status */
 #define LZSS_SUCCESS                 0
 #define LZSS_ERR_BUFFER_OVERFLOW    -1
 #define LZSS_ERR_INVALID_PARAM      -2
 #define LZSS_ERR_CORRUPT_DATA       -3
 
-/* Window and Match Constraints */
-#define LZSS_WINDOW_SIZE            256U   /* 8-bit back-reference window (256 B) */
-#define LZSS_MIN_MATCH              3U     /* Minimum match length (bytes) */
-#define LZSS_MAX_MATCH              258U   /* Maximum match length (3 + 255) */
-#define LZSS_MAX_FRAME_SIZE         2048U  /* Maximum supported frame capacity */
+/* Limites da janela deslizante e das correspondencias */
+#define LZSS_WINDOW_SIZE            256U   /* Janela de retrocesso de 8 bits (256 B) */
+#define LZSS_MIN_MATCH              3U     /* Comprimento minimo de correspondencia (bytes) */
+#define LZSS_MAX_MATCH              258U   /* Comprimento maximo de correspondencia (3 + 255) */
+#define LZSS_MAX_FRAME_SIZE         2048U  /* Capacidade maxima suportada por quadro */
 
 /**
- * @brief Pre-allocated static workspace for LZSS compression.
- *        Explicitly 32-bit aligned to optimize Cortex-A9 L1 data cache lines.
+ * @brief Area de trabalho estatica pre-alocada para compressao LZSS.
+ *        Alinhada em 32 bits para coincidir com linhas da cache L1 de dados do Cortex-A9.
  */
 typedef struct __attribute__((aligned(4))) {
-    uint32_t scratch_word;                     /* Alignment padding */
-    uint8_t  window[LZSS_WINDOW_SIZE];         /* Sliding window reference buffer */
+    uint32_t scratch_word;                     /* Preenchimento de alinhamento */
+    uint8_t  window[LZSS_WINDOW_SIZE];         /* Buffer de referencia da janela deslizante */
 } lzss_workspace_t;
 
 /**
- * @brief Compress a raw byte stream using sliding-window LZSS.
+ * @brief Comprime um fluxo bruto de bytes usando LZSS com janela deslizante.
  *
- * Encodes the uncompressed length into a 16-bit Big-Endian header, followed
- * by a bitstream of 8-token chunks governed by a 1-byte flag mask:
- *   - Flag bit = 0: 1-byte literal token.
- *   - Flag bit = 1: 2-byte match token (distance-1, length-3).
+ * Grava o comprimento original em um cabecalho Big-Endian de 16 bits, seguido
+ * por blocos de 8 tokens regidos por uma mascara de flags de 1 byte:
+ *   - Bit de flag = 0: token literal de 1 byte.
+ *   - Bit de flag = 1: token de correspondencia de 2 bytes (distancia - 1, comprimento - 3).
  *
- * @param[in]  src      Pointer to raw input buffer.
- * @param[in]  src_len  Length of input buffer in bytes (up to 65535).
- * @param[out] dst      Pointer to destination buffer for compressed stream.
- * @param[in,out] dst_len On entry: maximum capacity of dst buffer.
- *                        On exit: actual bytes written to dst buffer.
- * @param[in]  ws       Pointer to static workspace structure (zero heap).
- * @return LZSS_SUCCESS on success, or negative error code.
+ * @param[in]     src      Ponteiro para o buffer de entrada bruto.
+ * @param[in]     src_len  Tamanho da entrada em bytes (ate 65535).
+ * @param[out]    dst      Ponteiro para o buffer de destino comprimido.
+ * @param[in,out] dst_len  Na entrada: capacidade maxima de dst.
+ *                         Na saida: quantidade real de bytes gravados em dst.
+ * @param[in]     ws       Ponteiro para a area de trabalho estatica (sem alocacao dinamica).
+ * @return LZSS_SUCCESS em sucesso, ou codigo de erro negativo.
  */
 int lzss_compress(const uint8_t *src,
                   size_t src_len,
@@ -62,17 +62,17 @@ int lzss_compress(const uint8_t *src,
                   lzss_workspace_t *ws);
 
 /**
- * @brief Decompress an LZSS-encoded byte stream back to original raw bytes.
+ * @brief Descomprime um fluxo codificado em LZSS de volta para os bytes originais.
  *
- * Reads the 16-bit uncompressed length header and reproduces the exact
- * original data stream without requiring dynamic memory or external workspace.
+ * Le o cabecalho de 16 bits com o comprimento original e reconstroi os dados
+ * exatos sem exigir memoria dinamica ou area de trabalho externa.
  *
- * @param[in]  src      Pointer to compressed input buffer.
- * @param[in]  src_len  Length of compressed stream in bytes.
- * @param[out] dst      Pointer to destination buffer for reconstructed raw data.
- * @param[in,out] dst_len On entry: maximum capacity of dst buffer.
- *                        On exit: actual uncompressed bytes reconstructed.
- * @return LZSS_SUCCESS on success, or negative error code.
+ * @param[in]     src      Ponteiro para o buffer comprimido de entrada.
+ * @param[in]     src_len  Tamanho do fluxo comprimido em bytes.
+ * @param[out]    dst      Ponteiro para o buffer de destino dos dados reconstruidos.
+ * @param[in,out] dst_len  Na entrada: capacidade maxima de dst.
+ *                         Na saida: quantidade real de bytes descomprimidos.
+ * @return LZSS_SUCCESS em sucesso, ou codigo de erro negativo.
  */
 int lzss_decompress(const uint8_t *src,
                     size_t src_len,

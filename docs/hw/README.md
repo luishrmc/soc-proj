@@ -1,78 +1,66 @@
-# Hardware Accelerator Cores & BRAM Interfaces (PL)
-## AMD Xilinx Artix-7 Fabric @ 100 MHz (Digilent Cora Z7-10)
+# Núcleos de Aceleração em Hardware e Interfaces BRAM (PL)
+## Lógica Programável AMD Xilinx Artix-7 a 100 MHz (Digilent Cora Z7-10)
 
-This directory houses the synthesizable VHDL-2008 RTL cores, True Dual-Port Block RAM interfaces, and register specifications for the hardware acceleration subsystem.
+Este diretório documenta os núcleos RTL (Register-Transfer Level) sintetizáveis em VHDL-2008, as interfaces de Block RAM (BRAM) True Dual-Port e os mapas de registradores do subsistema de aceleração na lógica programável (PL).
 
 ---
 
-## 1. Module Overview & Architectural Role
+## 1. Visão Geral dos Módulos e Papel Arquitetural
 
-The Programmable Logic (PL) fabric accelerates the compute-intensive stages of the telemetry pipeline. Rather than multiplexing cores onto shared streaming buses, the architecture instantiates two **independent, decoupled hardware accelerators**:
+A PL acelera os estágios computacionais do pipeline de telemetria instanciando dois **aceleradores de hardware independentes e desacoplados**:
 
-1. **[`compression/lzss_accel.vhdl`](../../cora7z/app/hw/src/compression/lzss_accel.vhdl)**: Sliding-window dictionary compressor (Heatshrink-compatible format, 256 B circular window, 16 B lookahead buffer).
-2. **[`crypto/aes_accel.vhdl`](../../cora7z/app/hw/src/crypto/aes_accel.vhdl)**: NIST SP 800-38A compliant 128-bit AES Counter Mode (CTR) cryptographic engine (10-round iterative pipeline, on-the-fly key expansion).
+1. **[`lzss_accel.vhdl`](../../cora7z/app/hw/src/compression/lzss_accel.vhdl):** compressor por dicionário em janela deslizante compatível com Heatshrink (janela circular de `256 B`, buffer de antecipação de `16 B`, casamento mínimo de `3 B`), documentado em [LZSS_ACCEL.md](LZSS_ACCEL.md).
+2. **[`aes_accel.vhdl`](../../cora7z/app/hw/src/crypto/aes_accel.vhdl):** motor criptográfico AES-128 no modo contador (CTR) conforme NIST FIPS-197 e NIST SP 800-38A (pipeline iterativo de 10 rodadas a `11` ciclos por bloco de `16 B`), documentado em [AES_ACCEL.md](AES_ACCEL.md).
 
-Each accelerator is framed by dedicated **True Dual-Port Block RAMs (8 KB input, 8 KB output)** and controlled via memory-mapped **AXI4-Lite Control & Status Registers (CSRs)**.
+Cada acelerador é cercado por **BRAMs True Dual-Port dedicadas (`8 KB` na entrada e `8 KB` na saída)** e controlado via registradores CSR (Control and Status Registers) em barramento **AXI4-Lite**. Os contratos formais de registradores e pinos estão detalhados em [INTERFACES.md](INTERFACES.md).
 
 ```mermaid
 flowchart LR
-    subgraph LZSS["LZSS Compressor (0x43C00000)"]
-        IN1["bmg_lzss_in\n(8 KB Input BRAM)"] -->|Port B Native| CORE1["lzss_accel\n(VHDL-2008)"]
-        CORE1 -->|Port B Native| OUT1["bmg_lzss_out\n(8 KB Output BRAM)"]
+    subgraph LZSS["Compressor LZSS (0x43C00000)"]
+        IN1["bmg_lzss_in\n(BRAM Entrada 8 KB)"] -->|Porta B Nativa| CORE1["lzss_accel\n(VHDL-2008)"]
+        CORE1 -->|Porta B Nativa| OUT1["bmg_lzss_out\n(BRAM Saída 8 KB)"]
     end
-    subgraph AES["AES-CTR Encryptor (0x43C10000)"]
-        IN2["bmg_aes_in\n(8 KB Input BRAM)"] -->|Port B Native| CORE2["aes_accel\n(VHDL-2008)"]
-        CORE2 -->|Port B Native| OUT2["bmg_aes_out\n(8 KB Output BRAM)"]
+    subgraph AES["Cifrador AES-CTR (0x43C10000)"]
+        IN2["bmg_aes_in\n(BRAM Entrada 8 KB)"] -->|Porta B Nativa| CORE2["aes_accel\n(VHDL-2008)"]
+        CORE2 -->|Porta B Nativa| OUT2["bmg_aes_out\n(BRAM Saída 8 KB)"]
     end
 ```
 
 ---
 
-## 2. True Dual-Port BRAM Memory Architecture (ADR-012)
+## 2. Arquitetura de Memória BRAM True Dual-Port (ADR-012)
 
-### Why Dual-Port BRAM Eliminates Streaming DMA Failures
-In conventional streaming DMA designs (e.g. AXI DMA S2MM channels), compression engines produce variable-length output blocks that cannot be predicted a priori. If the received byte count does not match the DMA descriptor length, or if `TLAST` is misaligned, the DMA engine stalls, interrupts go unserviced, and the Cortex-A9 CPU bus locks up.
+Em projetos baseados em AXI DMA por fluxo, compressores produzem blocos de saída com tamanho variável que não é conhecido antes da execução. Caso a contagem de bytes emitida difira do descritor DMA ou `TLAST` ocorra fora do esperado, o canal `S2MM` trava e bloqueia o barramento do processador ARM Cortex-A9.
 
-The True Dual-Port BRAM architecture completely eliminates this vulnerability:
-* **Port A (PS AXI Controller):** The CPU writes raw frames and reads processed results via standard word-aligned MMIO writes over `M_AXI_GP0` (50 MHz domain).
-* **Port B (Accelerator Core):** Directly wired to the accelerator RTL datapath (100 MHz domain). Operates synchronously with single-cycle latency and zero bus arbitration.
-
----
-
-## 3. Register Map & Control Interface
-
-| Offset | Register Name | Access | Reset Value | Description |
-| :---: | :--- | :---: | :---: | :--- |
-| `0x00` | `REG_CTRL` | R/W | `0x00000000` | Bit 0 = `START` (self-clearing pulse), Bit 1 = `RESET` |
-| `0x04` | `REG_STATUS` | RO | `0x00000000` | Bit 0 = `BUSY`, Bit 1 = `DONE`, Bit 2 = `ERR` |
-| `0x08` | `REG_PAYLOAD_LEN` | R/W | `0x00000000` | In: Input length in bytes; Out: Latched output length |
-| `0x0C` | `REG_CYCLES` | RO | `0x00000000` | 32-bit hardware cycle counter (100 MHz clock cycles) |
-| `0x10`–`0x2C` | `REG_KEY_x` / `IV_x` | R/W | `0x00000000` | 128-bit key and counter block words (`aes_accel` only) |
+A arquitetura com BRAM True Dual-Port elimina essa condição de falha separando os domínios de acesso:
+- **Porta A (Controlador AXI do PS):** o processador grava dados brutos e lê os resultados por meio de escritas e leituras MMIO (Memory-Mapped I/O) alinhadas a 32 bits sobre `M_AXI_GP0` a `50 MHz`.
+- **Porta B (Núcleo Acelerador):** conectada diretamente ao datapath RTL a `100 MHz`, operando de forma síncrona com latência de 1 ciclo de leitura sem arbitragem de barramento.
 
 ---
 
-## 4. Hardware Accelerator Specifications
+## 3. Especificações e Desempenho Medido
 
-### 4.1 `lzss_accel` (Dictionary Compression)
-* **Window Size ($W$):** 256 bytes ($2^8$), circular buffer managed in synchronous memory.
-* **Lookahead Buffer ($L$):** 16 bytes ($2^4$) with parallel comparator logic.
-* **Format:** Variable-length bitstream: tag bit `'1'` prefixes uncompressed literals; tag bit `'0'` prefixes back-reference tuples `(offset, length)`. Matches $\ge 2$ bytes are encoded as references.
-* **Cycle Count:** 25,631 cycles (256 B) to 269,675 cycles (1024 B).
+### 3.1 `lzss_accel` (Compressão por Dicionário)
+- **Geometria:** janela circular de `256` bytes ($2^8$) e buffer lookahead de `16` bytes ($2^4$).
+- **Formato:** cabeçalho Big-Endian de 16 bits com o comprimento original (`src_len`), seguido por blocos de 8 tokens prefixados por byte de flags (`'0'` para literal de 8 bits e `'1'` para tupla `(dist-1, len-3)` de 16 bits).
+- **Ciclos na PL (`100 MHz`, carga de `1024 B`):** `193,192 a 211,667` ciclos em `Quiescent`, `570,538 a 578,440` ciclos em `Dynamic` e `742,593 a 746,048` ciclos em `Chaotic`.
+- **Utilização OOC (`XC7Z010`):** `667` LUTs (`3.79%`), `457` FFs (`1.30%`), `0` DSPs e `0` latches.
 
-### 4.2 `aes_accel` (128-bit Cryptographic Engine)
-* **Cipher Mode:** AES-128 Counter Mode (CTR) per NIST SP 800-38A.
-* **Datapath:** 10-round iterative datapath executing SubBytes (S-Box ROM), ShiftRows, MixColumns ($\text{GF}(2^8)$ multiplication `xtime`), and AddRoundKey.
-* **Throughput:** Encrypts a 16-byte block every **11 clock cycles** at 100 MHz.
-* **Measured PL Latency:** 217 cycles (256 B) and 829 cycles (1024 B).
+### 3.2 `aes_accel` (Motor Criptográfico de 128 bits)
+- **Modo de Operação:** AES-128-CTR (NIST SP 800-38A) com expansão de chaves sob demanda.
+- **Datapath:** 10 rodadas iterativas executando `SubBytes`, `ShiftRows`, `MixColumns` em $GF(2^8)$ e `AddRoundKey` a 1 rodada por ciclo (`11` ciclos por bloco de 16 bytes mais `3` ciclos por palavra de 32 bits na BRAM).
+- **Ciclos Médios na PL (`100 MHz`, ADR-020):** `668` ciclos (`6.68 us`) em `Quiescent`, `1,452` ciclos (`14.52 us`) em `Dynamic` e `1,679` ciclos (`16.79 us`) em `Chaotic` (`1,680` ciclos para `1154 B`).
+- **Utilização OOC (`XC7Z010`):** `2,764` LUTs (`15.70%`), `2,274` FFs (`6.46%`), `0` DSPs e `0` latches.
 
 ---
 
-## 5. Verification & Simulation
-Testbenches in [`cora7z/app/hw/test/`](../../cora7z/app/hw/test/) verify bit-exact parity against golden vectors:
+## 4. Verificação e Simulação RTL
+
+Os testbenches em [`cora7z/app/hw/test/`](../../cora7z/app/hw/test/) verificam paridade bit a bit contra vetores de referência (`12/12 PASS` em VUnit e GHDL):
 ```bash
-# Run GHDL + VUnit RTL regression
+# Executar regressão RTL completa (GHDL + VUnit)
 make -C cora7z/app/hw test
 
-# Inspect waveforms in GTKWave
+# Abrir formas de onda no GTKWave
 make -C cora7z/app/hw view TB=aes
 ```

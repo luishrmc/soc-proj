@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Generate bit-exact ADR-020 VHDL test vectors for VUnit RTL verification.
+"""Gera vetores de teste VHDL ADR-020 exatos por bit para verificacao no VUnit.
 
-Imports the canonical ESP32 synthetic telemetry generator (`seed=42`,
-`Quiescent`, `Dynamic`, `Chaotic`, 1024 B payload) and computes bit-exact
-golden outputs matching `lzss_accel.vhdl` (window=256, lookahead=16, min=3)
-and `aes_accel.vhdl` (NIST SP 800-38A AES-128-CTR), emitting
-`cora7z/app/hw/test/tb_adr020_vectors_pkg.vhdl`.
+Importa o gerador canonico de telemetria sintetica do ESP32 (seed=42, perfis
+Quiescent, Dynamic e Chaotic com payload de 1024 B) e calcula as saidas douradas
+identicas a lzss_accel.vhdl (janela=256, lookahead=16, min=3) e aes_accel.vhdl
+(NIST SP 800-38A AES-128-CTR), gravando cora7z/app/hw/test/tb_adr020_vectors_pkg.vhdl.
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ if str(ESP32_SCRIPTS) not in sys.path:
 from telemetry_profiles import EntropyProfile, generate_dataset  # noqa: E402
 
 # ---------------------------------------------------------------------------
-# Reference Heatshrink-compatible LZSS matching lzss_accel.vhdl generics
+# Referencia LZSS (Heatshrink) equivalente aos genericos de lzss_accel.vhdl
 # ---------------------------------------------------------------------------
 WINDOW_SIZE = 256
 MAX_LOOKAHEAD = 16
@@ -31,7 +30,7 @@ MIN_MATCH = 3
 
 
 def lzss_compress_hw_ref(src: bytes) -> bytes:
-    """Compress bytes identically to lzss_accel.vhdl (lookahead=16, window=256)."""
+    """Comprime bytes de forma identica a lzss_accel.vhdl (lookahead=16, janela=256)."""
     src_len = len(src)
     out = bytearray([(src_len >> 8) & 0xFF, src_len & 0xFF])
     in_idx = 0
@@ -77,7 +76,7 @@ def lzss_compress_hw_ref(src: bytes) -> bytes:
 
 
 def lzss_decompress_ref(src: bytes) -> bytes:
-    """Decode LZSS stream back to uncompressed bytes."""
+    """Decodifica o fluxo LZSS de volta para os bytes originais."""
     expected_len = (src[0] << 8) | src[1]
     out = bytearray()
     in_idx = 2
@@ -101,7 +100,7 @@ def lzss_decompress_ref(src: bytes) -> bytes:
 
 
 # ---------------------------------------------------------------------------
-# Pure-Python FIPS-197 AES-128 & NIST SP 800-38A CTR mode
+# Implementacao AES-128 (FIPS-197) e modo CTR (NIST SP 800-38A) em Python puro
 # ---------------------------------------------------------------------------
 _SBOX = (
     0x63, 0x7C, 0x77, 0x7B, 0xF2, 0x6B, 0x6F, 0xC5, 0x30, 0x01, 0x67, 0x2B, 0xFE, 0xD7, 0xAB, 0x76,
@@ -173,7 +172,7 @@ def _aes128_encrypt_block(round_keys: list[list[int]], block: bytes) -> bytes:
 
 
 def aes128_ctr_crypt_ref(key: bytes, iv: bytes, plaintext: bytes) -> bytes:
-    """NIST SP 800-38A AES-128-CTR (matching aes_accel.vhdl 32-bit tail counter)."""
+    """Implementa NIST SP 800-38A AES-128-CTR (contador de 32 bits como em aes_accel.vhdl)."""
     rks = _aes128_expand_key(key)
     prefix = iv[:12]
     ctr = int.from_bytes(iv[12:16], "big")
@@ -212,7 +211,7 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=42, help="Dataset RNG seed (default: 42)")
     args = parser.parse_args()
 
-    # Sanity-check AES against NIST SP 800-38A F.5.1 Block 1
+    # Verificacao de sanidade do AES contra NIST SP 800-38A F.5.1 Bloco 1
     nist_key = bytes.fromhex("2b7e151628aed2a6abf7158809cf4f3c")
     nist_iv = bytes.fromhex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff")
     nist_pt1 = bytes.fromhex("6bc1bee22e409f96e93d7e117393172a")
@@ -235,7 +234,7 @@ def main() -> int:
     assert lzss_decompress_ref(c_lzss) == c_raw
     assert len(q_lzss) < len(d_lzss) < 1024 < len(c_lzss) <= 1154
 
-    # AES golden vectors matching pipeline_mgr key & seq_id=1 IV (or explicit test IV)
+    # Vetores dourados AES com chave e IV compativeis com pipeline_mgr (seq_id=1)
     aes_iv = bytes.fromhex("f0f1f2f3f4f5f6f7f8f9000100000001")
     aes_1024_ct = aes128_ctr_crypt_ref(nist_key, aes_iv, d_raw)
     aes_unaligned_ct = aes128_ctr_crypt_ref(nist_key, aes_iv, c_lzss)

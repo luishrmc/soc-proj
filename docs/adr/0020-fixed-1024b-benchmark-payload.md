@@ -1,17 +1,18 @@
-# Standardized 1024-Byte Payload Sizing for HIL Benchmarking
+# ADR-020: Padronização de Carga Útil Fixa de 1024 Bytes para Benchmarking HIL
 
-**Status**: accepted
+**Status**: aceito
 
-To simplify hardware buffer sizing, BRAM alignment, and execution sweeps during physical Hardware-in-the-Loop (HIL) benchmarking between the ESP32 injector and Cora Z7, the payload size is strictly standardized to **1024 bytes** across all evaluation runs. Previous multi-size sweep targets (64 B, 256 B, and 512 B) are eliminated from the test matrix.
+O tamanho da carga útil (payload) nas execuções de benchmark Hardware-in-the-Loop (HIL) entre o injetor ESP32 e a placa Digilent Cora Z7-10 é padronizado estritamente em **1024 bytes**, eliminando da matriz de testes as varreduras anteriores de múltiplos tamanhos (64 B, 256 B e 512 B). Essa decisão simplifica o dimensionamento dos buffers em hardware, o alinhamento em memória BRAM (Block RAM) e a comparação estatística entre cenários.
 
-### Context & Trade-offs
+## Contexto e Compromissos Arquiteturais
 
-Earlier planning documents and initial simulation testbenches evaluated four discrete payload lengths: 64 B, 256 B, 512 B, and 1024 B. In practice:
-1. Smaller payloads (64 B, 256 B) do not saturate the 1024-byte True Dual-Port Block RAM buffers instantiated for the hardware accelerators (`lzss_accel` and `aes_accel`).
-2. Sizing exclusively at 1024 bytes aligns directly to exactly 64 packed 16-byte `Telemetry Record` structures and 256 32-bit words, eliminating non-aligned BRAM tail logic and variable-length DMA/FIFO boundary edge cases.
-3. Multi-size sweeps add substantial benchmarking overhead without yielding new architectural insights regarding peak hardware acceleration throughput or coprocessor cycle efficiency.
+Documentos iniciais de planejamento e testbenches preliminares avaliavam quatro comprimentos discretos de carga útil: 64 B, 256 B, 512 B e 1024 B. A análise do caminho de dados revelou três restrições práticas que motivaram a unificação em 1024 bytes:
 
-### Consequences
+1. Cargas menores (64 B e 256 B) subutilizam os buffers de Block RAM True Dual-Port de 1024+ bytes instanciados para os aceleradores em lógica programável (`lzss_accel` e `aes_accel`), mascarando o custo real de transferência AXI4-Lite e MMIO (Memory-Mapped I/O).
+2. A fixação em 1024 bytes alinha a carga útil exatamente a 64 estruturas `Telemetry Record` empacotadas de 16 bytes e a 256 palavras de 32 bits, removendo a necessidade de lógica de cauda desalinhada na entrada da BRAM e casos de contorno em fronteiras de FIFO.
+3. Varreduras em múltiplos tamanhos adicionam sobrecarga substancial de captura e análise sem produzir informações arquiteturais novas sobre a vazão de pico dos coprocessadores ou a eficiência por ciclo de clock.
 
-- All SPI `Telemetry Frame` transmissions enforce a payload length field of `0x0400` (1024 bytes), yielding a fixed 1035-byte on-wire frame ($8\text{ byte header} + 1024\text{ byte payload} + 2\text{ byte CRC-16} + 1\text{ byte EOF}$).
-- Variations in algorithm performance and throughput are driven entirely by the three `Entropy Profile` regimes (`Quiescent`, `Dynamic`, `Chaotic`) rather than payload length variations.
+## Consequências
+
+- Todas as transmissões SPI de `Telemetry Frame` impõem o campo `payload_len` igual a `0x0400` (1024 bytes), resultando em um quadro físico fixo de 1035 bytes no barramento (8 bytes de cabeçalho, 1024 bytes de carga útil, 2 bytes de CRC-16 CCITT e 1 byte de delimitador EOF `0x5A`).
+- As variações de taxa de compressão, latência e vazão passam a ser governadas exclusivamente pelos três regimes de `Entropy Profile` (`Quiescent`, `Dynamic` e `Chaotic`), mantendo o volume de entrada constante em todos os experimentos.

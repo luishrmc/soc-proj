@@ -1,24 +1,25 @@
 --------------------------------------------------------------------------------
--- Project: High-Performance PS/PL Acceleration on Zynq-7010
--- File:    lzss_accel.vhdl
--- Entity:  lzss_accel
--- Author:  Antigravity AI / Luis H. R. M. C.
--- Standard: VHDL-2008 (IEEE 1076-2008)
+-- Projeto: Aceleracao PS/PL de Alto Desempenho no Zynq-7010
+-- Arquivo: lzss_accel.vhdl
+-- Entidade: lzss_accel
+-- Autor:   Antigravity AI / Luis H. R. M. C.
+-- Padrao:  VHDL-2008 (IEEE 1076-2008)
 --
--- Description:
---   Hardware Dictionary Compression Coprocessor implementing sliding-window
---   LZSS (Heatshrink-compatible) adapted for True Dual-Port BRAM communication
---   with the ARM Cortex-A9 Processing System (ADR-012, ADR-017).
+-- Descricao:
+--   Coprocessador de compressao por dicionario em janela deslizante LZSS
+--   (compativel com Heatshrink), adaptado para comunicacao via BRAM True
+--   Dual-Port com o sistema de processamento ARM Cortex-A9 (ADR-012, ADR-017).
 --
--- Specifications:
---   - Window Size: 256 bytes (8-bit distance offset in token).
---   - Lookahead: 16 bytes (3 to 16 bytes match length).
---   - Minimum Match: 3 bytes.
---   - Framing: 16-bit Big-Endian uncompressed length header + 8-token flag chunks.
---   - Token format: Literal (1 byte) or Match (2 bytes: dist-1, len-3).
---   - Standard AXI4-Lite CSR register map at 0x43C00000.
---   - Dual-Port BRAM Port B (bram_in and bram_out) synchronous interfaces.
---   - 32-bit hardware cycle counter measuring compute cycles from START to DONE.
+-- Especificacoes:
+--   - Janela de historico: 256 bytes (deslocamento de 8 bits no token).
+--   - Buffer lookahead: 16 bytes (comprimento de casamento de 3 a 16 bytes).
+--   - Casamento minimo: 3 bytes.
+--   - Enquadramento: cabecalho Big-Endian de 16 bits com o tamanho original,
+--     seguido por blocos de 8 tokens precedidos por 1 byte de mascara de flags.
+--   - Formato do token: literal (1 byte) ou match (2 bytes: dist-1, len-3).
+--   - Mapa de registradores AXI4-Lite (CSR) em 0x43C00000.
+--   - Interfaces sincronas de Porta B (bram_in e bram_out) para BRAM Dual-Port.
+--   - Contador de ciclos de 32 bits medindo a latencia entre START e DONE.
 --------------------------------------------------------------------------------
 
 library ieee;
@@ -34,15 +35,15 @@ entity lzss_accel is
     c_min_match        : integer := 3
   );
   port (
-    -- Global Clock and Reset (100 MHz FCLK_CLK1)
+    -- Clock global e reset ativo em nivel baixo (100 MHz em FCLK_CLK1)
     aclk              : in  std_logic;
     aresetn           : in  std_logic;
 
-    -- Interrupt Request and Busy Indicators
+    -- Sinais de interrupcao e estado ocupado
     irq_o             : out std_logic;
     busy_o            : out std_logic;
 
-    -- AXI4-Lite Slave Interface (Control & Status Registers)
+    -- Interface escrava AXI4-Lite (Registradores de Controle e Status)
     s_axi_awaddr      : in  std_logic_vector(c_s_axi_addr_width - 1 downto 0);
     s_axi_awvalid     : in  std_logic;
     s_axi_awready     : out std_logic;
@@ -61,14 +62,14 @@ entity lzss_accel is
     s_axi_rvalid      : out std_logic;
     s_axi_rready      : in  std_logic;
 
-    -- Native BRAM Input Interface (Port B - Ingress)
+    -- Interface nativa de BRAM de entrada (Porta B, somente leitura)
     bram_in_en        : out std_logic;
     bram_in_we        : out std_logic_vector(3 downto 0);
     bram_in_addr      : out std_logic_vector(31 downto 0);
     bram_in_din       : out std_logic_vector(31 downto 0);
     bram_in_dout      : in  std_logic_vector(31 downto 0);
 
-    -- Native BRAM Output Interface (Port B - Egress)
+    -- Interface nativa de BRAM de saida (Porta B, escrita por byte-lane)
     bram_out_en       : out std_logic;
     bram_out_we       : out std_logic_vector(3 downto 0);
     bram_out_addr     : out std_logic_vector(31 downto 0);
@@ -79,19 +80,19 @@ end entity lzss_accel;
 
 architecture rtl of lzss_accel is
 
-  -- Register Map Storage (AXI4-Lite)
+  -- Registradores mapeados no barramento AXI4-Lite
   signal reg_control_r     : std_logic_vector(31 downto 0) := (others => '0');
   signal reg_status_r      : std_logic_vector(31 downto 0) := (others => '0');
   signal reg_src_len_r     : std_logic_vector(31 downto 0) := (others => '0');
   signal reg_dst_len_r     : std_logic_vector(31 downto 0) := (others => '0');
   signal reg_cycle_count_r : unsigned(31 downto 0) := (others => '0');
 
-  -- Control pulses
+  -- Pulsos de controle e interrupcao
   signal start_pulse_s     : std_logic := '0';
   signal reset_core_s      : std_logic := '0';
   signal irq_r             : std_logic := '0';
 
-  -- AXI4-Lite Handshake Registers
+  -- Registradores de handshake AXI4-Lite
   signal axi_awready_r : std_logic := '0';
   signal axi_wready_r  : std_logic := '0';
   signal axi_bvalid_r  : std_logic := '0';
@@ -99,11 +100,11 @@ architecture rtl of lzss_accel is
   signal axi_rvalid_r  : std_logic := '0';
   signal axi_rdata_r   : std_logic_vector(31 downto 0) := (others => '0');
 
-  -- Lookahead Buffer (16 bytes = 128 FFs)
+  -- Buffer lookahead em registradores (16 bytes = 128 FFs) para evitar leituras repetidas na BRAM
   type lookahead_t is array (0 to c_max_lookahead - 1) of std_logic_vector(7 downto 0);
   signal lookahead_r : lookahead_t := (others => (others => '0'));
 
-  -- Compression Engine FSM States
+  -- Estados da FSM de compressao LZSS
   type fsm_state_t is (
     ST_IDLE,
     ST_WRITE_HDR_0,
@@ -126,7 +127,7 @@ architecture rtl of lzss_accel is
   );
   signal state_r : fsm_state_t := ST_IDLE;
 
-  -- Indexing and Search Registers
+  -- Registradores de indexacao, empacotamento de flags e busca na janela
   signal in_idx_r        : unsigned(15 downto 0) := (others => '0');
   signal out_idx_r       : unsigned(15 downto 0) := (others => '0');
   signal flag_idx_r      : unsigned(15 downto 0) := (others => '0');
@@ -140,9 +141,10 @@ architecture rtl of lzss_accel is
   signal match_len_r     : integer range 0 to c_max_lookahead := 0;
   signal best_len_r      : integer range 0 to c_max_lookahead := 0;
   signal best_dist_r     : unsigned(15 downto 0) := (others => '0');
+  -- Flip-flop de espera para absorver a latencia sincrona de leitura da BRAM
   signal bram_wait_r     : std_logic := '0';
 
-  -- Function to extract byte from 32-bit word at given byte address
+  -- Extrai o byte correspondente ao endereco em ordem little-endian dentro da palavra de 32 bits
   function extract_byte(word : std_logic_vector(31 downto 0); addr : unsigned(15 downto 0)) return std_logic_vector is
   begin
     case addr(1 downto 0) is
@@ -162,7 +164,7 @@ begin
   bram_in_we  <= (others => '0');
 
   ------------------------------------------------------------------------------
-  -- 1. AXI4-Lite Write Channel FSM
+  -- 1. FSM do canal de escrita AXI4-Lite
   ------------------------------------------------------------------------------
   p_axi_write : process(aclk)
     variable v_addr : integer;
@@ -220,7 +222,7 @@ begin
   s_axi_bresp   <= "00"; -- OKAY
 
   ------------------------------------------------------------------------------
-  -- 2. AXI4-Lite Read Channel FSM
+  -- 2. FSM do canal de leitura AXI4-Lite
   ------------------------------------------------------------------------------
   p_axi_read : process(aclk)
     variable v_addr : integer;
@@ -267,7 +269,7 @@ begin
   s_axi_rresp   <= "00"; -- OKAY
 
   ------------------------------------------------------------------------------
-  -- 3. Main LZSS Compression FSM & BRAM Datapath
+  -- 3. FSM principal de compressao LZSS e datapath das BRAMs
   ------------------------------------------------------------------------------
   p_lzss_fsm : process(aclk)
     variable v_read_byte  : std_logic_vector(7 downto 0);
@@ -300,12 +302,12 @@ begin
         bram_out_addr     <= (others => '0');
         bram_out_din      <= (others => '0');
       else
-        -- Default BRAM control pulses
+        -- Desativa habilitacoes da BRAM por padrao (pulsos de 1 ciclo)
         bram_in_en  <= '0';
         bram_out_en <= '0';
         bram_out_we <= (others => '0');
 
-        -- Hardware cycle counter instrumentation
+        -- Contador de ciclos ativo somente durante o processamento do quadro
         if state_r /= ST_IDLE and state_r /= ST_DONE then
           reg_cycle_count_r <= reg_cycle_count_r + 1;
         end if;
@@ -313,7 +315,7 @@ begin
         case state_r is
 
           ----------------------------------------------------------------------
-          -- ST_IDLE: Awaiting Start Command from Cortex-A9
+          -- ST_IDLE: aguarda comando START (bit 0 de CONTROL) do Cortex-A9
           ----------------------------------------------------------------------
           when ST_IDLE =>
             irq_r <= '0';
@@ -326,7 +328,7 @@ begin
               out_idx_r         <= (others => '0');
 
               if unsigned(reg_src_len_r) = 0 then
-                -- Zero length frame
+                -- Quadro vazio nao gera cabecalho nem tokens
                 reg_dst_len_r <= (others => '0');
                 state_r       <= ST_DONE;
               else
@@ -335,10 +337,10 @@ begin
             end if;
 
           ----------------------------------------------------------------------
-          -- ST_WRITE_HDR_0: Write 16-bit Big-Endian Header MSB
+          -- ST_WRITE_HDR_0: grava o byte mais significativo do tamanho original
           ----------------------------------------------------------------------
           when ST_WRITE_HDR_0 =>
-            bram_out_addr <= (others => '0'); -- Address 0
+            bram_out_addr <= (others => '0'); -- Endereco 0, byte-lane 0
             bram_out_din(7 downto 0) <= reg_src_len_r(15 downto 8);
             bram_out_din(31 downto 8) <= (others => '0');
             bram_out_we   <= "0001";
@@ -347,10 +349,10 @@ begin
             state_r       <= ST_WRITE_HDR_1;
 
           ----------------------------------------------------------------------
-          -- ST_WRITE_HDR_1: Write 16-bit Big-Endian Header LSB
+          -- ST_WRITE_HDR_1: grava o byte menos significativo do tamanho original
           ----------------------------------------------------------------------
           when ST_WRITE_HDR_1 =>
-            bram_out_addr <= (others => '0'); -- Address 0, byte lane 1
+            bram_out_addr <= (others => '0'); -- Endereco 0, byte-lane 1
             bram_out_din(15 downto 8) <= reg_src_len_r(7 downto 0);
             bram_out_din(7 downto 0)   <= (others => '0');
             bram_out_din(31 downto 16) <= (others => '0');
@@ -358,7 +360,7 @@ begin
             bram_out_en   <= '1';
             out_idx_r     <= to_unsigned(2, 16);
 
-            -- Calculate lookahead capacity
+            -- Limita a carga inicial do lookahead a c_max_lookahead (16 bytes)
             v_rem_stream := to_integer(unsigned(reg_src_len_r) - in_idx_r);
             if v_rem_stream > c_max_lookahead then
               la_valid_len_r <= c_max_lookahead;
@@ -370,7 +372,7 @@ begin
             state_r       <= ST_INIT_LA_REQ;
 
           ----------------------------------------------------------------------
-          -- ST_INIT_LA_REQ / ST_INIT_LA_WAIT: Initial Lookahead Buffer Load
+          -- ST_INIT_LA_REQ / ST_INIT_LA_WAIT: carga inicial do buffer lookahead
           ----------------------------------------------------------------------
           when ST_INIT_LA_REQ =>
             if la_load_idx_r < la_valid_len_r then
@@ -393,21 +395,21 @@ begin
             end if;
 
           ----------------------------------------------------------------------
-          -- ST_LOAD_LA_REQ / ST_LOAD_LA_WAIT: Reload Lookahead After Token
+          -- ST_LOAD_LA_REQ / ST_LOAD_LA_WAIT: recarrega lookahead apos cada token
           ----------------------------------------------------------------------
           when ST_LOAD_LA_REQ =>
             if la_load_idx_r < la_valid_len_r then
-              -- Address aligned to 32-bit word boundary
+              -- Alinha endereco em fronteira de palavra de 32 bits (mascara 0xFFFC)
               bram_in_addr <= std_logic_vector(resize((in_idx_r + to_unsigned(la_load_idx_r, 16)) and x"FFFC", 32));
               bram_in_en   <= '1';
               state_r      <= ST_LOAD_LA_WAIT;
             else
-              -- Lookahead buffer reloaded; continue evaluating tokens in chunk
+              -- Buffer lookahead atualizado; avalia o proximo token do bloco
               state_r <= ST_EVAL_TOKEN;
             end if;
 
           ----------------------------------------------------------------------
-          -- ST_LOAD_LA_WAIT: Sample Byte into Lookahead Buffer
+          -- ST_LOAD_LA_WAIT: amostra o byte retornado para o buffer lookahead
           ----------------------------------------------------------------------
           when ST_LOAD_LA_WAIT =>
             if bram_wait_r = '0' then
@@ -421,7 +423,7 @@ begin
             end if;
 
           ----------------------------------------------------------------------
-          -- ST_START_CHUNK: Reserve 1 Byte for 8-Token Flag Bitmask
+          -- ST_START_CHUNK: reserva 1 byte na saida para a mascara de 8 tokens
           ----------------------------------------------------------------------
           when ST_START_CHUNK =>
             flag_idx_r  <= out_idx_r;
@@ -431,17 +433,17 @@ begin
             state_r     <= ST_EVAL_TOKEN;
 
           ----------------------------------------------------------------------
-          -- ST_EVAL_TOKEN: Determine Match Search vs. Chunk Boundary
+          -- ST_EVAL_TOKEN: verifica fim do fluxo, limite do bloco ou inicio de busca
           ----------------------------------------------------------------------
           when ST_EVAL_TOKEN =>
             if in_idx_r >= unsigned(reg_src_len_r) then
-              -- End of input stream reached; flush active chunk
+              -- Fim do fluxo de entrada; grava a mascara parcial do ultimo bloco
               state_r <= ST_FLUSH_FLAG;
             elsif bit_cnt_r = 8 then
-              -- Current 8-token chunk completed; flush flag mask and begin new chunk
+              -- Bloco de 8 tokens completo; grava a mascara e inicia novo bloco
               state_r <= ST_FLUSH_FLAG;
             elsif la_valid_len_r >= c_min_match then
-              -- Initialize sliding window search bounds [win_start, in_idx)
+              -- Define intervalo da janela deslizante [win_start, in_idx)
               if in_idx_r > to_unsigned(c_window_size, 16) then
                 v_win_start := in_idx_r - to_unsigned(c_window_size, 16);
               else
@@ -453,30 +455,30 @@ begin
               best_dist_r <= (others => '0');
               state_r     <= ST_SEARCH_REQ;
             else
-              -- Fewer than 3 bytes remain in lookahead; emit literal directly
+              -- Menos de 3 bytes restantes no lookahead; emite literal diretamente
               state_r <= ST_EMIT_LITERAL;
             end if;
 
           ----------------------------------------------------------------------
-          -- ST_SEARCH_REQ: Inspect Candidate Byte in History Window
+          -- ST_SEARCH_REQ: solicita byte candidato na janela de historico
           ----------------------------------------------------------------------
           when ST_SEARCH_REQ =>
             if cand_idx_r >= in_idx_r or best_len_r = la_valid_len_r then
-              -- Search finished across all candidates
+              -- Busca encerrada sobre todos os candidatos ou tamanho maximo atingido
               if best_len_r >= c_min_match then
                 state_r <= ST_EMIT_MATCH_0;
               else
                 state_r <= ST_EMIT_LITERAL;
               end if;
             else
-              -- Request candidate start byte
+              -- Solicita o primeiro byte do candidato atual na BRAM de entrada
               bram_in_addr <= std_logic_vector(resize(cand_idx_r and x"FFFC", 32));
               bram_in_en   <= '1';
               state_r      <= ST_SEARCH_WAIT;
             end if;
 
           ----------------------------------------------------------------------
-          -- ST_SEARCH_WAIT: Compare Initial Byte of Candidate
+          -- ST_SEARCH_WAIT: compara o primeiro byte do candidato com lookahead(0)
           ----------------------------------------------------------------------
           when ST_SEARCH_WAIT =>
             if bram_wait_r = '0' then
@@ -485,18 +487,18 @@ begin
               bram_wait_r <= '0';
               v_read_byte := extract_byte(bram_in_dout, cand_idx_r);
               if v_read_byte = lookahead_r(0) then
-                -- Match candidate begins; compare remaining lookahead bytes
+                -- Primeiro byte coincide; inicia comparacao dos bytes seguintes
                 match_len_r <= 1;
                 state_r     <= ST_CMP_REQ;
               else
-                -- Mismatch on first byte; advance to next candidate
+                -- Divergencia no primeiro byte; avanca para o proximo candidato
                 cand_idx_r <= cand_idx_r + 1;
                 state_r    <= ST_SEARCH_REQ;
               end if;
             end if;
 
           ----------------------------------------------------------------------
-          -- ST_CMP_REQ: Request match_len Byte from Candidate
+          -- ST_CMP_REQ: solicita o byte na posicao cand_idx + match_len
           ----------------------------------------------------------------------
           when ST_CMP_REQ =>
             bram_in_addr <= std_logic_vector(resize((cand_idx_r + to_unsigned(match_len_r, 16)) and x"FFFC", 32));
@@ -504,7 +506,7 @@ begin
             state_r      <= ST_CMP_WAIT;
 
           ----------------------------------------------------------------------
-          -- ST_CMP_WAIT: Evaluate Match Extension
+          -- ST_CMP_WAIT: avalia a extensao do casamento atual
           ----------------------------------------------------------------------
           when ST_CMP_WAIT =>
             if bram_wait_r = '0' then
@@ -514,7 +516,7 @@ begin
               v_read_byte := extract_byte(bram_in_dout, cand_idx_r + to_unsigned(match_len_r, 16));
               if v_read_byte = lookahead_r(match_len_r) then
                 if match_len_r + 1 = la_valid_len_r then
-                  -- Reached maximum possible lookahead match
+                  -- Atingiu o limite maximo valido do buffer lookahead
                   if match_len_r + 1 > best_len_r then
                     best_len_r  <= match_len_r + 1;
                     best_dist_r <= in_idx_r - cand_idx_r;
@@ -526,7 +528,7 @@ begin
                   state_r     <= ST_CMP_REQ;
                 end if;
               else
-                -- Match ends
+                -- Fim do casamento para este candidato
                 if match_len_r >= c_min_match and match_len_r > best_len_r then
                   best_len_r  <= match_len_r;
                   best_dist_r <= in_idx_r - cand_idx_r;
@@ -537,10 +539,10 @@ begin
             end if;
 
           ----------------------------------------------------------------------
-          -- ST_EMIT_MATCH_0: Emit 2-Byte Match Token Byte 0 (dist - 1)
+          -- ST_EMIT_MATCH_0: grava byte 0 do token match (dist - 1)
           ----------------------------------------------------------------------
           when ST_EMIT_MATCH_0 =>
-            flag_mask_r(bit_cnt_r) <= '1'; -- Flag bit = 1 (MATCH)
+            flag_mask_r(bit_cnt_r) <= '1'; -- Bit de flag = 1 indica token match
 
             bram_out_addr <= std_logic_vector(resize(out_idx_r and x"FFFC", 32));
             bram_out_en   <= '1';
@@ -564,7 +566,7 @@ begin
             state_r   <= ST_EMIT_MATCH_1;
 
           ----------------------------------------------------------------------
-          -- ST_EMIT_MATCH_1: Emit 2-Byte Match Token Byte 1 (len - 3)
+          -- ST_EMIT_MATCH_1: grava byte 1 do token match (len - 3)
           ----------------------------------------------------------------------
           when ST_EMIT_MATCH_1 =>
             bram_out_addr <= std_logic_vector(resize(out_idx_r and x"FFFC", 32));
@@ -589,7 +591,7 @@ begin
             in_idx_r  <= in_idx_r + to_unsigned(best_len_r, 16);
             bit_cnt_r <= bit_cnt_r + 1;
 
-            -- Reload Lookahead Buffer from new in_idx position
+            -- Recalcula o tamanho valido do lookahead na nova posicao
             v_rem_stream := to_integer(unsigned(reg_src_len_r) - (in_idx_r + to_unsigned(best_len_r, 16)));
             if v_rem_stream > c_max_lookahead then
               la_valid_len_r <= c_max_lookahead;
@@ -603,10 +605,10 @@ begin
             state_r       <= ST_LOAD_LA_REQ;
 
           ----------------------------------------------------------------------
-          -- ST_EMIT_LITERAL: Emit 1-Byte Uncompressed Literal (Flag bit = 0)
+          -- ST_EMIT_LITERAL: grava 1 byte literal sem compressao (bit de flag = 0)
           ----------------------------------------------------------------------
           when ST_EMIT_LITERAL =>
-            -- Flag bit remains 0 for literal
+            -- Bit de flag permanece em 0 para token literal
             bram_out_addr <= std_logic_vector(resize(out_idx_r and x"FFFC", 32));
             bram_out_en   <= '1';
 
@@ -629,7 +631,7 @@ begin
             in_idx_r  <= in_idx_r + 1;
             bit_cnt_r <= bit_cnt_r + 1;
 
-            -- Reload Lookahead Buffer from new in_idx position
+            -- Recalcula o tamanho valido do lookahead na nova posicao
             v_rem_stream := to_integer(unsigned(reg_src_len_r) - (in_idx_r + 1));
             if v_rem_stream > c_max_lookahead then
               la_valid_len_r <= c_max_lookahead;
@@ -643,7 +645,7 @@ begin
             state_r       <= ST_LOAD_LA_REQ;
 
           ----------------------------------------------------------------------
-          -- ST_FLUSH_FLAG: Write Back Accumulated Flag Bitmask to Chunk Header
+          -- ST_FLUSH_FLAG: grava a mascara de flags acumulada no inicio do bloco
           ----------------------------------------------------------------------
           when ST_FLUSH_FLAG =>
             bram_out_addr <= std_logic_vector(resize(flag_idx_r and x"FFFC", 32));
@@ -665,16 +667,16 @@ begin
             end case;
 
             if in_idx_r < unsigned(reg_src_len_r) then
-              -- Stream continues; start next 8-token chunk
+              -- Fluxo continua; inicia o proximo bloco de 8 tokens
               state_r <= ST_START_CHUNK;
             else
-              -- Compression complete!
+              -- Compressao concluida; publica tamanho final em DST_LEN
               reg_dst_len_r <= std_logic_vector(resize(out_idx_r, 32));
               state_r       <= ST_DONE;
             end if;
 
           ----------------------------------------------------------------------
-          -- ST_DONE: Signal Completion and Assert Interrupt
+          -- ST_DONE: sinaliza conclusao e ativa interrupcao se habilitada
           ----------------------------------------------------------------------
           when ST_DONE =>
             reg_status_r(0) <= '0'; -- BUSY = 0

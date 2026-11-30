@@ -1,9 +1,9 @@
 /**
  * @file spi_frame.h
- * @brief Binary Frame Contract for ESP32 (Master) <-> Cora Z7 (Slave) SPI Link.
+ * @brief Contrato binario de quadro para o enlace SPI entre ESP32 (mestre) e Cora Z7 (escravo).
  *
- * Defines the packed binary data contract and CRC-16 CCITT verification logic
- * shared by both firmware codebases.
+ * Define o formato empacotado dos quadros binarios e o calculo de verificacao
+ * CRC-16-CCITT compartilhado pelos firmwares do ESP32 e do Zynq-7010.
  */
 
 #ifndef SPI_FRAME_H
@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-/* Endianness Conversion Macros for Bare-Metal & Network Serialization */
+/* Macros de conversao de endianness para serializacao em rede e bare-metal */
 #ifndef htons
 #define htons(x) ((uint16_t)((((uint16_t)(x) & 0x00FFU) << 8) | (((uint16_t)(x) & 0xFF00U) >> 8)))
 #endif
@@ -34,41 +34,41 @@ extern "C" {
 #define ntohl(x) htonl(x)
 #endif
 
-/* Magic Frame Delimiters */
+/* Delimitadores fixos de inicio e fim de quadro */
 #define SPI_FRAME_PREAMBLE       0xA5U
 #define SPI_FRAME_EOF_DELIM      0x5AU
 
-/* Packet Types */
-#define SPI_PKT_TYPE_LOOPBACK    0x01U  /* Echo / Loopback Request */
-#define SPI_PKT_TYPE_TELEMETRY   0x02U  /* Telemetry Ingestion Request */
-#define SPI_PKT_TYPE_ACK         0x81U  /* Immediate Acknowledgement / Echo Response */
+/* Tipos de pacote */
+#define SPI_PKT_TYPE_LOOPBACK    0x01U  /* Requisicao de eco (loopback) */
+#define SPI_PKT_TYPE_TELEMETRY   0x02U  /* Requisicao de ingestao de telemetria */
+#define SPI_PKT_TYPE_ACK         0x81U  /* Resposta imediata de confirmacao (ACK) */
 
-/* Maximum and Default Bring-Up Payload Sizes */
+/* Tamanhos maximo e de bring-up da carga util (payload) */
 #define SPI_MAX_PAYLOAD_LEN      1024U
 #define SPI_BRINGUP_PAYLOAD_LEN  64U
 
 /**
- * @brief Packed Telemetry / Command Frame Layout (Capacity up to 1024B payload, 1035 Bytes total)
+ * @brief Estrutura empacotada do quadro de telemetria e comando (ate 1024 B de carga util, 1035 B no fio).
  *
- * Wire & In-Memory Layout:
- *   [0]      Preamble (0xA5)
- *   [1]      Packet Type (0x01: Echo, 0x02: Telem, 0x81: ACK)
- *   [2..3]   Sequence ID (Big-Endian)
- *   [4..5]   Payload Length in bytes (Big-Endian)
- *   [6..7]   32-bit alignment padding (reserved_align, 0x0000)
- *   [8..8+N-1] Payload data (N = payload_len <= 1024, natively 32-bit aligned)
+ * Disposicao no fio e na memoria:
+ *   [0]          Preambulo (0xA5)
+ *   [1]          Tipo de pacote (0x01: Eco, 0x02: Telemetria, 0x81: ACK)
+ *   [2..3]       ID de sequencia (Big-Endian)
+ *   [4..5]       Tamanho da carga util em bytes (Big-Endian)
+ *   [6..7]       Preenchimento de alinhamento em 32 bits (reserved_align, 0x0000)
+ *   [8..8+N-1]   Dados da carga util (N = payload_len <= 1024, alinhado em 32 bits)
  *   [1032..1033] CRC-16-CCITT (Big-Endian)
- *   [1034]   Fixed EOF delimiter (0x5A)
+ *   [1034]       Delimitador fixo de fim de quadro (0x5A)
  */
 typedef struct __attribute__((packed)) {
-    uint8_t  preamble;                         /* [0]    Fixed magic byte (0xA5) */
-    uint8_t  pkt_type;                         /* [1]    0x01: Echo, 0x02: Telem, 0x81: ACK */
-    uint16_t seq_id;                           /* [2..3] Packet sequence counter (Big-Endian) */
-    uint16_t payload_len;                      /* [4..5] Payload length in bytes (Big-Endian) */
-    uint16_t reserved_align;                   /* [6..7] 32-bit alignment padding (0x0000) */
-    uint8_t  payload[SPI_MAX_PAYLOAD_LEN];     /* [8..1031] Data payload buffer (32-bit aligned) */
+    uint8_t  preamble;                         /* [0]    Byte fixo de preambulo (0xA5) */
+    uint8_t  pkt_type;                         /* [1]    0x01: Eco, 0x02: Telemetria, 0x81: ACK */
+    uint16_t seq_id;                           /* [2..3] Contador de sequencia do pacote (Big-Endian) */
+    uint16_t payload_len;                      /* [4..5] Tamanho da carga util em bytes (Big-Endian) */
+    uint16_t reserved_align;                   /* [6..7] Preenchimento de alinhamento em 32 bits (0x0000) */
+    uint8_t  payload[SPI_MAX_PAYLOAD_LEN];     /* [8..1031] Buffer da carga util (alinhado em 32 bits) */
     uint16_t crc16;                            /* [1032..1033] CRC-16-CCITT (Big-Endian) */
-    uint8_t  eof_delim;                        /* [1034] Fixed end-of-frame delimiter (0x5A) */
+    uint8_t  eof_delim;                        /* [1034] Delimitador fixo de fim de quadro (0x5A) */
 } TelemetryFrame;
 
 #define TELEMETRY_FRAME_TOTAL_SIZE   sizeof(TelemetryFrame)
@@ -77,29 +77,29 @@ typedef struct __attribute__((packed)) {
 #define TELEMETRY_FRAME_CRC_OFFSET   offsetof(TelemetryFrame, crc16)
 
 /**
- * @brief Fixed Bring-Up Telemetry Frame Layout (75 Bytes total)
+ * @brief Estrutura fixa de quadro de telemetria para bring-up (75 bytes no total).
  */
 typedef struct __attribute__((packed)) {
-    uint8_t  preamble;                         /* [0]    Fixed magic byte (0xA5) */
-    uint8_t  pkt_type;                         /* [1]    0x01: Echo, 0x02: Telem, 0x81: ACK */
-    uint16_t seq_id;                           /* [2..3] Packet sequence counter (Big-Endian) */
-    uint16_t payload_len;                      /* [4..5] Payload length in bytes (Big-Endian) */
-    uint16_t reserved_align;                   /* [6..7] 32-bit alignment padding (0x0000) */
-    uint8_t  payload[SPI_BRINGUP_PAYLOAD_LEN]; /* [8..71] Incremental test pattern */
-    uint16_t crc16;                            /* [72..73] CRC-16-CCITT over [0..71] (Big-Endian) */
-    uint8_t  eof_delim;                        /* [74]   Fixed end-of-frame delimiter (0x5A) */
+    uint8_t  preamble;                         /* [0]    Byte fixo de preambulo (0xA5) */
+    uint8_t  pkt_type;                         /* [1]    0x01: Eco, 0x02: Telemetria, 0x81: ACK */
+    uint16_t seq_id;                           /* [2..3] Contador de sequencia do pacote (Big-Endian) */
+    uint16_t payload_len;                      /* [4..5] Tamanho da carga util em bytes (Big-Endian) */
+    uint16_t reserved_align;                   /* [6..7] Preenchimento de alinhamento em 32 bits (0x0000) */
+    uint8_t  payload[SPI_BRINGUP_PAYLOAD_LEN]; /* [8..71] Padrao incremental de teste */
+    uint16_t crc16;                            /* [72..73] CRC-16-CCITT sobre [0..71] (Big-Endian) */
+    uint8_t  eof_delim;                        /* [74]   Delimitador fixo de fim de quadro (0x5A) */
 } TelemetryFrameBringup;
 
 #define TELEMETRY_BRINGUP_FRAME_SIZE sizeof(TelemetryFrameBringup)
 #define TELEMETRY_BRINGUP_CRC_OFFSET offsetof(TelemetryFrameBringup, crc16)
 
 /**
- * @brief Standard CRC-16-CCITT (Polynomial 0x1021, Initial Value 0xFFFF).
- *        Bit-exact calculation verified against CCITT test vector ("123456789" -> 0x29B1).
+ * @brief Calcula CRC-16-CCITT padrao (polinomio 0x1021, valor inicial 0xFFFF).
+ *        Calculo exato validado com o vetor de teste CCITT ("123456789" -> 0x29B1).
  *
- * @param data Pointer to input data buffer
- * @param len  Length in bytes
- * @return uint16_t Computed 16-bit CRC checksum
+ * @param data Ponteiro para o buffer de entrada.
+ * @param len  Tamanho do buffer em bytes.
+ * @return uint16_t Soma de verificacao CRC de 16 bits.
  */
 static inline uint16_t compute_crc16_ccitt(const uint8_t *data, size_t len) {
     uint16_t crc = 0xFFFFU;

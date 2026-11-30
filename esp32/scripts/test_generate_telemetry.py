@@ -1,4 +1,4 @@
-"""Host verification suite for the ESP32 synthetic telemetry generator."""
+"""Suite de verificacao em host para o gerador sintetico de telemetria do ESP32."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 
 class TestTelemetryProfiles(unittest.TestCase):
-    """Tests for telemetry record packing, determinism, and entropy profiles."""
+    """Testes de empacotamento de 16 B, determinismo por seed e perfis de entropia."""
 
     def test_dataset_layout_and_record_packing(self) -> None:
         from telemetry_profiles import (
@@ -117,7 +117,7 @@ class TestTelemetryProfiles(unittest.TestCase):
             mean_zlib_size[EntropyProfile.DYNAMIC],
             mean_zlib_size[EntropyProfile.CHAOTIC],
         )
-        # Ensure strong separation matching ADR-020 / spec intent
+        # Garante separacao estatistica alinhada aos perfis da ADR-020
         self.assertLess(mean_entropy[EntropyProfile.QUIESCENT], 3.5)
         self.assertGreater(mean_entropy[EntropyProfile.CHAOTIC], 7.0)
 
@@ -170,7 +170,7 @@ class TestTelemetryProfiles(unittest.TestCase):
 
 
 class TestGenerateTelemetryCLI(unittest.TestCase):
-    """Tests for CLI emission of C header/source and GCC syntax verification."""
+    """Testes de geracao CLI de artefatos C e validacao de sintaxe C11 via GCC."""
 
     def _run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         script = SCRIPTS_DIR / "generate_telemetry.py"
@@ -242,12 +242,12 @@ class TestGenerateTelemetryCLI(unittest.TestCase):
             ):
                 self.assertIn(token, content)
 
-            # Verify header compiles cleanly even when included without referencing g_telemetry_dataset
+            # Verifica compilacao limpa mesmo quando g_telemetry_dataset nao e referenciado
             unused_c = tmp / "check_unused.c"
             unused_c.write_text('#include "telemetry_dataset.h"\nint main(void) { return 0; }\n', encoding="utf-8")
             self._check_c11_syntax(unused_c, hdr.parent)
 
-            # Verify header compiles cleanly and matches static invariants when exercised
+            # Verifica compilacao limpa e invariantes estaticas _Static_assert em C11
             check_c = tmp / "check_used.c"
             check_c.write_text(
                 "\n".join(

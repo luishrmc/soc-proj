@@ -1,10 +1,11 @@
 /**
  * @file trigger_gpio.h
- * @brief Falling-edge GPIO 32 hardware trigger driver for Cora Z7 PMOD JA1.
+ * @brief Driver de disparo por borda de descida no GPIO 32 (Cora Z7 PMOD JA1).
  *
- * Configures GPIO 32 with an internal pull-up and a falling-edge ISR
- * (GPIO_INTR_NEGEDGE) that notifies the SPI TX task via xTaskNotifyFromISR()
- * while enforcing a configurable lockout window against pulse bounce.
+ * Configura o GPIO 32 com pull-up interno e interrupcao GPIO_INTR_NEGEDGE para
+ * detectar o pulso ativo em nivel baixo vindo do pino PMOD JA1 (Y18) da Cora Z7,
+ * notificando a tarefa SPI TX via xTaskNotifyFromISR() com janela de lockout
+ * configuravel contra repique eletrico.
  */
 
 #ifndef TRIGGER_GPIO_H
@@ -19,37 +20,37 @@
 extern "C" {
 #endif
 
-/** Dedicated hardware trigger input pin (Cora Z7 PMOD JA1 active-low pulse). */
+/** Pino dedicado de entrada de disparo por hardware (pulso ativo baixo em Cora Z7 PMOD JA1). */
 #define TRIGGER_GPIO_PIN 32
 
 /**
- * @brief Initialize GPIO 32 falling-edge interrupt and bind target FreeRTOS task.
+ * @brief Inicializa a interrupcao de borda de descida no GPIO 32 e vincula a tarefa alvo.
  *
- * Uses zero dynamic allocation. Safe to call after RTOS scheduler start from
- * the SPI TX task (passing xTaskGetCurrentTaskHandle()).
+ * Opera sem alocacao dinamica de memoria. Pode ser chamada apos o inicio do
+ * escalonador FreeRTOS a partir da tarefa SPI TX (com xTaskGetCurrentTaskHandle()).
  *
- * @param target_task FreeRTOS task handle notified on accepted falling edge
- * @param lockout_ms  Minimum elapsed time (ms) between accepted trigger edges
- * @return esp_err_t  ESP_OK on success, error code otherwise
+ * @param target_task Handle da tarefa FreeRTOS notificada a cada borda aceita
+ * @param lockout_ms  Intervalo minimo (ms) entre bordas de disparo aceitas
+ * @return esp_err_t  ESP_OK em sucesso, ou codigo de erro ESP-IDF
  */
 esp_err_t trigger_gpio_init(TaskHandle_t target_task, uint32_t lockout_ms);
 
 /**
- * @brief Return total number of accepted GPIO 32 falling-edge triggers.
+ * @brief Retorna o total de disparos de borda de descida aceitos no GPIO 32.
  *
- * @return uint32_t Accepted trigger count since initialization
+ * @return uint32_t Contagem de disparos aceitos desde a inicializacao
  */
 uint32_t trigger_gpio_get_count(void);
 
 /**
- * @brief Read current logic level of GPIO 32 (1 = idle high, 0 = active low).
+ * @brief Le o nivel logico atual do GPIO 32 (1 = repouso alto, 0 = pulso ativo baixo).
  *
- * @return int Current GPIO 32 input level (0 or 1)
+ * @return int Nivel logico atual do GPIO 32 (0 ou 1)
  */
 int trigger_gpio_get_level(void);
 
 /**
- * @brief Detach the GPIO 32 ISR handler and disable interrupts on the pin.
+ * @brief Remove o handler de interrupcao do GPIO 32 e desabilita interrupcoes no pino.
  */
 void trigger_gpio_deinit(void);
 

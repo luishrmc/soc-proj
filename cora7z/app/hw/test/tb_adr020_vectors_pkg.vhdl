@@ -1,7 +1,8 @@
 --------------------------------------------------------------------------------
--- File:    tb_adr020_vectors_pkg.vhdl
--- Purpose: Auto-generated bit-exact ADR-020 (1024 B) RTL test vectors.
--- Source:  cora7z/app/hw/scripts/gen_vunit_vectors.py (seed=42)
+-- Arquivo:   tb_adr020_vectors_pkg.vhdl
+-- Proposito: Vetores de teste ADR-020 (1024 B) exatos por bit gerados
+--            automaticamente para verificacao RTL no VUnit.
+-- Origem:    cora7z/app/hw/scripts/gen_vunit_vectors.py (seed=42)
 --------------------------------------------------------------------------------
 
 library ieee;

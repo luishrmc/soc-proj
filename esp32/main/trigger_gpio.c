@@ -1,6 +1,7 @@
 /**
  * @file trigger_gpio.c
- * @brief ISR-driven falling-edge hardware trigger on GPIO 32 with lockout.
+ * @brief Driver orientado a interrupcao (ISR) para disparo por borda de descida
+ *        no GPIO 32 (PMOD JA1 da Cora Z7) com janela de lockout contra repique.
  */
 
 #include "trigger_gpio.h"
@@ -17,6 +18,7 @@ static volatile int64_t s_last_trigger_us = -1;
 static volatile uint32_t s_trigger_count = 0;
 static bool s_initialized = false;
 
+/* ISR em IRAM: valida janela de lockout e notifica a tarefa SPI TX na borda de descida */
 static void IRAM_ATTR trigger_gpio_isr_handler(void *arg) {
     (void)arg;
 

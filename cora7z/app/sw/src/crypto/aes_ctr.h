@@ -1,9 +1,9 @@
 /**
  * @file aes_ctr.h
- * @brief AES-128 in Counter Mode (AES-CTR) reference implementation.
+ * @brief Implementacao de referencia do AES-128 em modo contador (AES-CTR).
  *
- * Implements NIST SP 800-38A compliant AES-128 CTR encryption/decryption.
- * Bare-metal and host-verifiable with zero dynamic memory allocation.
+ * Implementa cifragem e decifragem AES-128-CTR conforme NIST SP 800-38A,
+ * executavel em bare-metal e em host sem alocacao dinamica de memoria.
  */
 
 #ifndef AES_CTR_H
@@ -20,27 +20,27 @@ extern "C" {
 #define AES128_KEY_SIZE    16U
 
 typedef struct {
-    uint32_t round_keys[44];    /* 11 round keys * 4 words */
-    uint8_t  counter[AES_BLOCK_SIZE]; /* Current 128-bit counter block */
+    uint32_t round_keys[44];    /* 11 chaves de rodada * 4 palavras de 32 bits */
+    uint8_t  counter[AES_BLOCK_SIZE]; /* Bloco contador atual de 128 bits */
 } aes128_ctr_ctx_t;
 
 /**
- * @brief Initialize AES-128-CTR context with key and initial counter/IV.
+ * @brief Inicializa o contexto AES-128-CTR com a chave e o bloco contador/IV inicial.
  *
- * @param ctx Pointer to context structure to populate.
- * @param key 16-byte (128-bit) symmetric key.
- * @param iv  16-byte (128-bit) initial counter block (nonce + 32-bit counter).
+ * @param ctx Ponteiro para a estrutura de contexto a preencher.
+ * @param key Chave simetrica de 16 bytes (128 bits).
+ * @param iv  Bloco contador inicial de 16 bytes (nonce + contador de 32 bits).
  */
 void aes128_ctr_init(aes128_ctr_ctx_t *ctx, const uint8_t key[AES128_KEY_SIZE], const uint8_t iv[AES_BLOCK_SIZE]);
 
 /**
- * @brief Encrypt or decrypt data stream using AES-128-CTR.
- *        In CTR mode, encryption and decryption are symmetric operations.
+ * @brief Cifra ou decifra um fluxo de dados usando AES-128-CTR.
+ *        No modo CTR, cifragem e decifragem sao operacoes simetricas via XOR.
  *
- * @param ctx Pointer to initialized AES-128-CTR context.
- * @param src Pointer to input data (plaintext or ciphertext).
- * @param dst Pointer to output buffer (ciphertext or plaintext).
- * @param len Length in bytes.
+ * @param ctx Ponteiro para o contexto AES-128-CTR inicializado.
+ * @param src Ponteiro para os dados de entrada (texto claro ou cifrado).
+ * @param dst Ponteiro para o buffer de saida (texto cifrado ou claro).
+ * @param len Comprimento dos dados em bytes.
  */
 void aes128_ctr_crypt(aes128_ctr_ctx_t *ctx, const uint8_t *src, uint8_t *dst, size_t len);
 

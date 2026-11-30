@@ -1,52 +1,47 @@
-# System Architecture Specification: Heterogeneous Co-Design on Zynq-7010
+# Especificação da Arquitetura do Sistema: Co-Projeto Heterogêneo no Zynq-7010
 
-This document establishes the authoritative system-level architectural specification for the heterogeneous co-design platform on the Digilent Cora Z7-10 (Xilinx Zynq-7010, `xc7z010clg400-1`). It defines the hardware/software partitioning, bus interconnect topologies, execution scenarios, clock/reset domain architecture, and development toolchain methodologies.
-
----
-
-## 1. System Overview and Objectives
-
-> [!NOTE]
-> **Engineering Status — Work-in-Progress (WIP: Testbench & Synthetic Data Pipeline):**  
-> This specification defines the hardware/software co-design architecture and comparative benchmarking framework on the Zynq-7010. Active development centers on a **Python-based synthetic telemetry generator** that produces realistic, time-series sensor streams (temperature, 3-axis vibration, supply voltage, status bitmasks, and monotonic timestamps) with variable entropy and repetition profiles. These streams drive the ESP32 SPI master injector and Cora Z7 processing pipeline. All quantitative benchmark results across the scenarios remain **Pending Measurement / WIP**.
-
-The platform evaluates and compares hardware/software co-design tradeoffs across two computational stages:
-1. **Lossless Data Compression**: Run-Length Encoding (RLE) and a streamlined variant of LZ4 (LZSS-style byte sliding window).
-2. **Symmetric Cryptography**: Advanced Encryption Standard in Counter Mode (AES-128-CTR) and the ChaCha20 stream cipher (RFC 8439).
-
-### Primary Engineering Objectives
-- **Three Architectural Scenarios**:
-  - **Scenario 1 (PS Only)**: Pure software execution on the ARM Cortex-A9 processor.
-  - **Scenario 2 (PL Only)**: Dedicated autonomous hardware pipeline in the Artix-7 FPGA fabric.
-  - **Scenario 3 (Hybrid)**: Cooperative acceleration combining PS control, DDR3 buffering, AXI DMA data movement, and PL stream accelerators.
-- **External Data Ingestion**:
-  - High-speed synthetic ingestion from an external ESP32 microcontroller over a 4-wire SPI slave bus running at clock speeds up to 25 MHz.
-- **Cycle-Accurate Benchmarking**:
-  - Measurement of execution latency, processing throughput (MB/s), CPU cycles via the ARM Performance Monitor Unit (PMU), and FPGA resource utilization (LUTs, FFs, BRAMs, DSPs).
+Este documento estabelece a especificação arquitetural em nível de sistema para a plataforma de co-projeto hardware/software na placa Digilent Cora Z7-10 (`XC7Z010-1CLG400C`). Ele define o particionamento entre Processing System (PS) e Programmable Logic (PL), a topologia de barramento AXI, os quatro cenários de execução, os domínios de clock e reset e o fluxo de ferramentas de construção.
 
 ---
 
-## 2. Global SoC Top-Level Architecture
+## 1. Visão Geral e Objetivos do Sistema
 
-The system takes full advantage of the Xilinx Zynq-7000 Extensible Processing Platform architecture, splitting responsibilities between the Processing System (PS) and Programmable Logic (PL).
+A plataforma avalia compromissos de desempenho e área entre execução em software (ARM Cortex-A9) e aceleração em hardware (Artix-7 FPGA) em dois estágios computacionais encadeados no formato *Compress-then-Encrypt*:
+
+1. **Compressão Sem Perdas:** algoritmo LZSS (Lempel-Ziv-Storer-Szymanski) compatível com Heatshrink, utilizando janela deslizante circular de 256 bytes e buffer de antecipação (*lookahead*) de 16 bytes.
+2. **Criptografia Simétrica:** cifra de bloco AES-128 operando no Modo Contador (CTR, Counter Mode) conforme as normas NIST FIPS-197 e NIST SP 800-38A.
+
+### Objetivos Primários de Engenharia
+- **Quatro Cenários Arquiteturais:**
+  - **Cenário 1 (SW Puro):** compressão LZSS e cifragem AES-128-CTR executadas integralmente em software C11 no ARM Cortex-A9 a `650 MHz`.
+  - **Cenário 2 (Offload de Compressão):** compressão executada por `lzss_accel` na PL a `100 MHz` combinada com cifragem AES-128-CTR em software no PS.
+  - **Cenário 3 (Offload de Cifragem):** compressão LZSS executada em software no PS combinada com cifragem em hardware por `aes_accel` na PL a `100 MHz`.
+  - **Cenário 4 (Aceleração Total em Hardware):** ambos os estágios executados em sequência pelos aceleradores `lzss_accel` e `aes_accel` na PL, orquestrados pelo PS via BRAMs (Block RAMs) True Dual-Port.
+- **Ingestão Externa via SPI:** recepção de `Telemetry Frame`s fixos de `1035 B` (carga útil de `1024 B` conforme ADR-020) enviados por um microcontrolador ESP32-WROOM sobre barramento SPI (Serial Peripheral Interface) Modo 0 até `25 MHz` (`2 MHz` na bancada HIL).
+- **Perfilamento Preciso por Ciclo:** medição da latência em ciclos de CPU por meio da unidade PMU (Performance Monitor Unit) do ARM (`PMCCNTR`, calibrada em `28` ciclos de sobrecarga), contagem exata de ciclos em silício na PL a `100 MHz` e levantamento de utilização de células na FPGA (LUTs, FFs, BRAMs e DSPs).
+
+---
+
+## 2. Arquitetura Global do SoC
+
+O sistema divide responsabilidades entre o Processing System (PS7) e a Programmable Logic (PL), interligados pelo barramento mestre `M_AXI_GP0` de 32 bits a `50 MHz`.
 
 ```mermaid
 flowchart TD
-    subgraph ESP32_External["External Data Source (ESP32)"]
-        ESP32["ESP32 Microcontroller\nSPI Master @ 25 MHz\nDMA Frame Generator"]
+    subgraph ESP32_External["Fonte Externa de Dados (ESP32-WROOM)"]
+        ESP32["ESP32 @ 240 MHz\nSPI Master Modo 0 (2 MHz HIL)\nEmbedded Dataset (30 Quadros)"]
     end
 
-    subgraph CoraZ7_Board["Digilent Cora Z7-10 Platform"]
+    subgraph CoraZ7_Board["Plataforma Digilent Cora Z7-10 (XC7Z010)"]
 
         subgraph PS7["Zynq-7000 Processing System (PS7)"]
-            CPU0["ARM Cortex-A9 Core 0\n@ 667 MHz (Bare-Metal)"]
-            CPU1["ARM Cortex-A9 Core 1\n(Idle / Reserved)"]
-            PMU["ARM PMU (CP15)\nCycle-Accurate Profiling"]
-            SCU["Snoop Control Unit (SCU)\n+ L1/L2 Caches"]
-            GIC["Generic Interrupt\nController (GIC)"]
-            DDRC["DDR Memory Controller"]
-            DDR3["512 MB DDR3 SDRAM\n(0x00000000 - 0x1FFFFFFF)"]
-            
+            CPU0["ARM Cortex-A9 Core 0\n@ 650 MHz (Bare-Metal C11)"]
+            CPU1["ARM Cortex-A9 Core 1\n(Inativo)"]
+            PMU["ARM PMU (CP15 PMCCNTR)\nPerfilamento por Ciclo"]
+            SCU["Snoop Control Unit (SCU)\n+ Caches L1/L2"]
+            DDRC["Controlador DDR3"]
+            DDR3["512 MB DDR3 SDRAM"]
+
             CPU0 <--> SCU
             CPU1 <--> SCU
             CPU0 --- PMU
@@ -54,352 +49,120 @@ flowchart TD
             DDRC <--> DDR3
         end
 
-        subgraph Interconnect["AXI Interconnect Subsystem"]
-            GP0_IC["AXI Interconnect\n(GP0: AXI4-Lite Master)"]
-            HP0_IC["AXI SmartConnect\n(HP0: AXI4 High-Performance 64-bit Slave)"]
+        subgraph Interconnect["Subsistema de Interconexão AXI"]
+            GP0_IC["AXI Interconnect + Clock Converter\n(M_AXI_GP0: 32 bits @ 50 MHz)"]
         end
 
-        subgraph PL_Fabric["Programmable Logic (PL - Artix-7 Fabric)"]
-            
-            subgraph Ingest["SPI Ingestion Subsystem"]
-                SPI_SYNC["2-Stage CDC Synchronizer\n+ Edge Detector"]
-                SPI_SLAVE["SPI Slave Receiver Core\n(Byte Deserializer)"]
-                SPI_FIFO["Dual-Clock Async FIFO\n(BRAM / Distributed)"]
-                SPI_REG["SPI Ingest Control / Status\n(AXI4-Lite Slave)"]
+        subgraph PL_Fabric["Programmable Logic (Artix-7 Fabric @ 100 MHz)"]
+            SPI_IP["axi_quad_spi_0 (Escravo)\nFIFO 256 B @ 0x41E00000"]
+
+            subgraph LZSS_Sub["Subsistema de Compressão (ADR-012)"]
+                BRAM_LZSS_IN["bmg_lzss_in (8 KB Dual-Port)\nPorta A: 0x40000000"]
+                LZSS_CORE["lzss_accel_0 (VHDL-2008)\nCSR: 0x43C00000"]
+                BRAM_LZSS_OUT["bmg_lzss_out (8 KB Dual-Port)\nPorta A: 0x40002000"]
             end
 
-            subgraph DMA_Subsystem["Data Movement Subsystem"]
-                AXI_DMA["AXI DMA Engine (PG021)\nSimple DMA Mode (Direct Reg)\nMM2S + S2MM Channels"]
-            end
-
-            subgraph Accel_Pipeline["Acceleration & Crypto Datapath"]
-                STREAM_SWITCH["AXI4-Stream Interconnect / Switch\n(Routing & Scenario Multiplexer)"]
-                
-                subgraph Comp_Engines["Compression Cores"]
-                    RLE_CORE["RLE Compression Core\nAXI4-Lite + AXI4-Stream"]
-                    LZ4_CORE["LZ4 Window Core\nAXI4-Lite + AXI4-Stream"]
-                end
-
-                subgraph Crypto_Engines["Encryption Cores"]
-                    AES_CORE["AES-128-CTR Core\nAXI4-Lite + AXI4-Stream"]
-                    CHACHA_CORE["ChaCha20 Core\nAXI4-Lite + AXI4-Stream"]
-                end
+            subgraph AES_Sub["Subsistema Criptográfico (ADR-012)"]
+                BRAM_AES_IN["bmg_aes_in (8 KB Dual-Port)\nPorta A: 0x40010000"]
+                AES_CORE["aes_accel_0 (VHDL-2008)\nCSR: 0x43C10000"]
+                BRAM_AES_OUT["bmg_aes_out (8 KB Dual-Port)\nPorta A: 0x40012000"]
             end
         end
     end
 
-    %% External Connections
-    ESP32 -->|"SPI Bus (SCK, MOSI, CS_n, MISO)\nUp to 25 MHz"| SPI_SYNC
+    ESP32 -->|"SPI (SCLK, MOSI, MISO, CS0)\nHeader J7"| SPI_IP
+    PS7 <-->|"PMOD JA1 (Y18) -> GPIO 32\nPulso 250 us"| ESP32
 
-    %% PS to Interconnect
-    PS7 -->|"M_AXI_GP0 (32-bit @ 50 MHz)"| GP0_IC
-    HP0_IC -->|"S_AXI_HP0 (64-bit @ 100 MHz)"| PS7
+    PS7 -->|"M_AXI_GP0 (50 MHz)"| GP0_IC
+    GP0_IC -->|"AXI4-Lite"| SPI_IP
+    GP0_IC -->|"Porta A (50 MHz)"| BRAM_LZSS_IN
+    GP0_IC -->|"Porta A (50 MHz)"| BRAM_LZSS_OUT
+    GP0_IC -->|"AXI4-Lite CSR"| LZSS_CORE
+    GP0_IC -->|"Porta A (50 MHz)"| BRAM_AES_IN
+    GP0_IC -->|"Porta A (50 MHz)"| BRAM_AES_OUT
+    GP0_IC -->|"AXI4-Lite CSR"| AES_CORE
 
-    %% GP0 AXI-Lite Control Bus
-    GP0_IC -->|"AXI4-Lite (0x40400000)"| AXI_DMA
-    GP0_IC -->|"AXI4-Lite (0x43C00000)"| RLE_CORE
-    GP0_IC -->|"AXI4-Lite (0x43C10000)"| LZ4_CORE
-    GP0_IC -->|"AXI4-Lite (0x43C20000)"| AES_CORE
-    GP0_IC -->|"AXI4-Lite (0x43C30000)"| CHACHA_CORE
-    GP0_IC -->|"AXI4-Lite (0x43C40000)"| SPI_REG
-
-    %% DMA High-Performance Memory Bus
-    AXI_DMA -->|"M_AXI_MM2S / M_AXI_S2MM"| HP0_IC
-
-    %% Ingestion Internal Flow
-    SPI_SYNC --> SPI_SLAVE
-    SPI_SLAVE --> SPI_FIFO
-    SPI_FIFO -->|"Scenario 2 Stream"| STREAM_SWITCH
-    SPI_FIFO <--> SPI_REG
-
-    %% Streaming Datapath
-    AXI_DMA -->|"M_AXIS_MM2S (32-bit)"| STREAM_SWITCH
-    STREAM_SWITCH -->|"S_AXIS"| Comp_Engines
-    Comp_Engines -->|"M_AXIS"| STREAM_SWITCH
-    STREAM_SWITCH -->|"S_AXIS"| Crypto_Engines
-    Crypto_Engines -->|"M_AXIS"| STREAM_SWITCH
-    STREAM_SWITCH -->|"S_AXIS_S2MM (32-bit)"| AXI_DMA
-
-    %% Interrupts to PS
-    AXI_DMA -.->|"mm2s_introut / s2mm_introut"| GIC
-    RLE_CORE -.->|"irq_rle"| GIC
-    LZ4_CORE -.->|"irq_lz4"| GIC
-    AES_CORE -.->|"irq_aes"| GIC
-    CHACHA_CORE -.->|"irq_chacha"| GIC
+    BRAM_LZSS_IN -->|"Porta B (100 MHz)"| LZSS_CORE
+    LZSS_CORE -->|"Porta B (100 MHz)"| BRAM_LZSS_OUT
+    BRAM_AES_IN -->|"Porta B (100 MHz)"| AES_CORE
+    AES_CORE -->|"Porta B (100 MHz)"| BRAM_AES_OUT
 ```
 
-### 2.1 Processing System (PS7) Configuration
-- **Processor Core**: ARM Cortex-A9 MPCore running in single-core bare-metal configuration on Core 0 @ 667 MHz (Core 1 held in reset/WFE to eliminate cache coherency interference).
-- **L1 Cache**: 32 KB 4-way associative instruction cache + 32 KB 4-way associative write-back data cache per core.
-- **L2 Cache**: 512 KB unified 8-way associative cache managed by the Snoop Control Unit (SCU).
-- **System Memory**: 512 MB DDR3 SDRAM (`MT41K256M16RE-125` equivalent) with a 16-bit physical bus clocked @ 525 MHz (1050 Mbps data rate).
-- **Performance Monitor Unit (PMU)**: Direct access through ARM `CP15` coprocessor registers (`PMCCNTR`, `PMCR`, `PMCNTENSET`) providing zero-latency cycle counting.
-- **General Interrupt Controller (GIC)**: Accepts up to 16 Fabric-to-PS interrupt signals (`IRQ_F2P[15:0]`).
+### 2.1 Configuração do Processing System (PS7)
+- **Núcleo Processador:** ARM Cortex-A9 MPCore executando em modo single-core bare-metal no Core 0 a `650 MHz` (`XPAR_CPU_CORE_CLOCK_FREQ_HZ`), mantendo o Core 1 inativo para evitar interferência de coerência de cache.
+- **Memória Cache L1:** 32 KB de cache de instruções associativa de 4 vias e 32 KB de cache de dados write-back associativa de 4 vias.
+- **Memória Cache L2:** 512 KB unificada associativa de 8 vias gerenciada pela SCU (Snoop Control Unit).
+- **Memória Principal:** 512 MB DDR3 SDRAM com barramento físico de 16 bits.
+- **Unidade de Monitoramento de Desempenho (PMU):** acesso direto via instruções do coprocessador `CP15` (`PMCCNTR`), com sobrecarga calibrada em `28` ciclos de CPU na inicialização.
 
-### 2.2 PL Fabric Resources & Budgeting
-The XC7Z010 device hosts 28,000 Logic Cells. Resource budgeting targets a maximum safe utilization of 85% to ensure timing closure:
-- **6-Input LUTs**: Total 17,600 (Budget <= 14,900).
-- **Flip-Flops**: Total 35,200 (Budget <= 29,900).
-- **Block RAMs (36 Kb)**: Total 60 blocks (Budget <= 50 blocks).
-- **DSP48E1 Slices**: Total 80 slices (Used primarily for address calculation and ChaCha20 additions if synthesized to DSP).
+### 2.2 Orçamento de Recursos na PL (`XC7Z010-1CLG400C`)
+O dispositivo `XC7Z010` disponibiliza 17.600 LUTs (Look-Up Tables), 35.200 FFs (Flip-Flops), 60 blocos BRAM (`RAMB36`) e 80 fatias `DSP48E1`. A arquitetura mantém meta de utilização abaixo de 85% para fechamento temporal em `100 MHz`, alcançando pós-implementação `8,810 LUTs (50.06%)`, `12,048 FFs (34.23%)`, `9 BRAMs (15.00%)` e `0 DSPs` com slack positivo (`WNS = +0.551 ns`).
 
 ---
 
-## 3. Operational Execution Scenarios
+## 3. Cenários Operacionais de Execução
 
-The architecture supports three distinct execution scenarios designed for comparative evaluation.
+O controlador [`pipeline_mgr.c`](../cora7z/app/sw/src/pipeline/pipeline_mgr.c) avalia quatro cenários sobre cada quadro recebido:
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant ESP as ESP32 (SPI Master)
-    participant PS as ARM Cortex-A9 (PS)
-    participant DMA as AXI DMA (PL)
-    participant ACC as PL Accelerator
+    participant PS as ARM Cortex-A9 (PS @ 650 MHz)
+    participant BRAM as BRAM Dual-Port (8 KB)
+    participant PL as Acelerador PL (@ 100 MHz)
 
-    Note over ESP,ACC: Scenario 1: PS Only (Bare-Metal Software)
-    ESP->>PS: Ingest SPI Data Frame via Polling / IRQ
-    Note over PS: ARM PMU Timer Start
-    Note over PS: Software Compression (RLE / LZ4)
-    Note over PS: Software Encryption (AES / ChaCha)
-    Note over PS: ARM PMU Timer Stop & Verify Output
+    Note over ESP,PL: Cenário 1: SW Puro (C1)
+    ESP->>PS: Envia Telemetry Frame (1035 B) via axi_quad_spi_0
+    Note over PS: PMU Start -> lzss_sw_compress -> aes_ctr_sw -> PMU Stop
 
-    Note over ESP,ACC: Scenario 2: PL Only (Autonomous Hardware Pipeline)
-    ESP->>ACC: Ingest SPI Data directly into Async FIFO
-    Note over ACC: Hardware Cycle Counter Starts
-    Note over ACC: Hardware Compression Engine (Streaming)
-    Note over ACC: Hardware Encryption Engine (Streaming)
-    Note over ACC: Output Buffered in Egress FIFO / Loopback
-    Note over ACC: Done Flag Asserted
-
-    Note over ESP,ACC: Scenario 3: Hybrid Co-Processing (DMA + Fabric Accelerators)
-    PS->>PS: Stage Raw Buffer in DDR3 Memory
-    PS->>PS: Flush Data Cache (Xil_DCacheFlushRange)
-    PS->>ACC: Program Keys, IV, Length via AXI4-Lite
-    PS->>DMA: Trigger MM2S and S2MM Simple DMA
-    DMA->>ACC: Stream Data via M_AXIS_MM2S
-    ACC->>DMA: Stream Result via S_AXIS_S2MM
-    DMA->>PS: Assert Interrupt (Transfer Complete)
-    PS->>PS: Invalidate Data Cache (Xil_DCacheInvalidateRange)
-    PS->>PS: Evaluate Total System Cycles & Throughput
+    Note over ESP,PL: Cenários 2, 3 e 4: Offload via BRAM (ADR-012)
+    PS->>BRAM: Escrita MMIO alinhada 32 bits na Porta A (50 MHz)
+    PS->>PL: Configura REG_PAYLOAD_LEN (e Key/IV no AES) e pulsa START
+    Note over PL: Leitura na Porta B -> Processamento -> Escrita na Porta B (100 MHz)
+    PL-->>PS: Ativa STATUS_DONE e trava REG_CYCLES
+    PS->>BRAM: Leitura MMIO na Porta A do comprimento exato retornado
 ```
 
-### 3.1 Scenario 1: PS Only (Bare-Metal Cortex-A9)
-- **Execution Model**: All compression and encryption algorithms run entirely in C11 compiled with `-O2` targeting the ARM Cortex-A9.
-- **Data Movement**: The SPI slave core captures incoming frames and stores them in a PL FIFO. The Cortex-A9 reads the FIFO over AXI4-Lite or general memory-mapped interface into a DDR3 staging buffer.
-- **Profiling**:
-  - Cycle count: Read via `CP15` cycle counter directly before and after the algorithm invocation.
-  - Throughput: Calculated as $\text{Throughput} = \frac{\text{Block Size (Bytes)}}{\Delta \text{Cycles} \times \frac{1}{667 \text{ MHz}}}$.
-  - Baseline: Represents standard embedded CPU processing without hardware offloading.
-
-### 3.2 Scenario 2: PL Only (Dedicated Hardware Pipeline)
-- **Execution Model**: The entire processing chain is realized in synthesizable VHDL-2008 RTL.
-- **Data Movement**: Incoming SPI bytes pass from the CDC synchronizer into an asynchronous FIFO. The FIFO egress feeds an internal AXI4-Stream pipeline (`TDATA[7:0]` or `TDATA[31:0]`). The stream flows through the compression core, into an intermediate FIFO, through the encryption core, and terminates in an egress buffer.
-- **CPU Intervention**: Zero CPU intervention during the data processing phase. The PS only configures initial key/parameters via AXI4-Lite during boot, or the keys are statically hardwired.
-- **Profiling**: Internal hardware cycle counter increments while `BUSY` is asserted.
-
-### 3.3 Scenario 3: Hybrid Co-Processing (AXI DMA + PL Streaming)
-- **Execution Model**: The Processing System acts as the high-level orchestrator, buffer manager, and protocol parser, while offloading computation-intensive compression and cryptography to the PL.
-- **Data Movement**:
-  1. ARM CPU initializes input buffers in uncached or cache-flushed DDR3 memory.
-  2. ARM CPU configures accelerator registers over `AXI_GP0` (AXI4-Lite).
-  3. ARM CPU programs the AXI DMA engine in Simple Register Mode by writing source address, destination address, and byte lengths.
-  4. AXI DMA reads DDR3 via `AXI_HP0` (64-bit burst) and drives `M_AXIS_MM2S`.
-  5. The PL Accelerator consumes `M_AXIS_MM2S` and produces `S_AXIS_S2MM`.
-  6. AXI DMA writes the processed stream back into DDR3 via `AXI_HP0`.
-  7. AXI DMA asserts completion interrupts (`s2mm_introut`) to the ARM GIC.
-- **Profiling**: Captures end-to-end latency including cache maintenance (`Xil_DCacheFlushRange` / `Xil_DCacheInvalidateRange`), DMA setup overhead, bus latency, and accelerator throughput.
+1. **Cenário 1 (`SCENARIO_CASE1_SW_SW`):** todo o pipeline executa em C11 (`-O2`) sobre buffers em DDR3 e cache L1/L2 do Cortex-A9. Serve como linha de base e referência funcional.
+2. **Cenário 2 (`SCENARIO_CASE2_HW_SW`):** o PS grava a carga útil de `1024 B` em `bmg_lzss_in`, dispara `lzss_accel`, lê o fluxo comprimido variável de `bmg_lzss_out` e executa `aes_ctr_sw` na CPU.
+3. **Cenário 3 (`SCENARIO_CASE3_SW_HW`):** o PS comprime com `lzss_sw_compress` diretamente na cache L1 e transfere o resultado para `bmg_aes_in`, onde `aes_accel` executa o AES-128-CTR a 11 ciclos por bloco de 16 bytes. É o ponto de operação mais rápido do sistema (`1.17x a 1.24x` sobre C1).
+4. **Cenário 4 (`SCENARIO_CASE4_HW_HW`):** encadeia `lzss_accel` e `aes_accel` na PL, transferindo os dados intermediários pela Porta A via PS para preservar o desacoplamento sem DMA.
 
 ---
 
-## 4. Clock, Reset, and Domain Partitioning
+## 4. Domínios de Clock, Reset e Travessia de Domínio (CDC)
 
-Heterogeneous systems require rigorous isolation between asynchronous clock domains to eliminate metastability and timing violations.
+A separação em três domínios de clock evita metaestabilidade entre a interface SPI externa, o barramento de controle AXI4-Lite e a lógica de aceleração:
 
-```mermaid
-flowchart LR
-    subgraph Clock_Sources["Primary Clock Sources"]
-        OSC_PS["PS Crystal (50 MHz)"]
-        OSC_PL["PL Oscillator Pin H16 (125 MHz)"]
-    end
+1. **Domínio 1 (`FCLK_CLK0` a `50 MHz`):** gerado pelo PLL do PS e distribuído para `M_AXI_GP0`, controladores `axi_bram_ctrl_*`, interface AXI de `axi_quad_spi_0` e registradores CSR dos aceleradores.
+2. **Domínio 2 (`FCLK_CLK1` a `100 MHz`):** alimenta `lzss_accel_0`, `aes_accel_0`, as portas B das quatro BRAMs `bmg_*` e a porta `ext_spi_clk` de `axi_quad_spi_0` para sobre-amostragem do barramento SPI.
+3. **Domínio 3 (`spi_sclk_i` assíncrono até `25 MHz`):** clock externo gerado pelo ESP32. A sincronização e o cruzamento de domínio são tratados internamente pelo IP `axi_quad_spi_0` e pelas pontes `axi_clock_converter` entre `50 MHz` e `100 MHz`.
 
-    subgraph Clock_Gen["Clock Generation & Distribution"]
-        PS_PLL["PS Clock Generator\n(ARM PLL & DDR PLL)"]
-        MMCM["PL Clocking Wizard (MMCM)\nInput: 125 MHz (Pin H16)"]
-    end
-
-    subgraph Clock_Domains["Synchronous Clock Domains"]
-        subgraph Domain_PS["Domain 1: AXI-Lite (50 MHz)"]
-            FCLK0["FCLK_CLK0 (50 MHz)"]
-            GP0_REGS["AXI4-Lite Control Registers\nAccelerator CSRs"]
-        end
-
-        subgraph Domain_Accel["Domain 2: Compute & Streaming (100 MHz)"]
-            CLK_ACCEL["clk_accel (100 MHz)"]
-            DMA_CORE["AXI DMA (MM2S & S2MM)"]
-            ACC_DATAPATH["RLE / LZ4 / AES / ChaCha Datapaths"]
-            HP0_BUS["AXI_HP0 64-bit Memory Bus"]
-        end
-
-        subgraph Domain_SPI["Domain 3: External SPI (Up to 25 MHz)"]
-            SPI_CLK["spi_sclk_i (Asynchronous)"]
-            SPI_DESER["SPI Deserializer Shift Register"]
-        end
-    end
-
-    subgraph CDC_Bridges["Clock Domain Crossing Bridges"]
-        CDC_SYNC["2-Stage DFF Synchronizer\n(spi_sclk, spi_mosi, spi_cs_n)"]
-        ASYNC_FIFO["Dual-Clock Asynchronous FIFO\n(XPM_FIFO_ASYNC / BRAM)"]
-        AXI_SMART["AXI SmartConnect Asynchronous Bridge\n(50 MHz <-> 100 MHz)"]
-    end
-
-    OSC_PS --> PS_PLL
-    OSC_PL --> MMCM
-
-    PS_PLL -->|"FCLK_CLK0"| FCLK0
-    MMCM -->|"clk_out1 (100 MHz)"| CLK_ACCEL
-
-    FCLK0 --> GP0_REGS
-    FCLK0 <--> AXI_SMART
-    AXI_SMART <--> CLK_ACCEL
-
-    CLK_ACCEL --> DMA_CORE
-    CLK_ACCEL --> ACC_DATAPATH
-    CLK_ACCEL --> HP0_BUS
-
-    SPI_CLK --> CDC_SYNC
-    CDC_SYNC --> SPI_DESER
-    SPI_DESER -->|"wr_clk (spi_sclk)"| ASYNC_FIFO
-    ASYNC_FIFO -->|"rd_clk (clk_accel)"| ACC_DATAPATH
-```
-
-### 4.1 Clock Domains & Distribution
-1. **`Domain 1 (FCLK_CLK0)` - 50 MHz**:
-   - Generated by the PS internal PLL and routed to PL via global clock buffer (`BUFG`).
-   - Clock for `M_AXI_GP0` interconnect and all AXI4-Lite control/status register interfaces.
-   - Low-frequency domain simplifies register timing closure.
-2. **`Domain 2 (clk_accel)` - 100 MHz**:
-   - Generated by an on-chip Mixed-Mode Clock Manager (`MMCME2_BASE`) inside the PL, referenced from the Cora Z7-10 125 MHz crystal on pin `H16`.
-   - Drives the AXI DMA engine, the `S_AXI_HP0` memory bus, and the wide streaming computation datapaths of all four accelerators.
-3. **`Domain 3 (spi_sclk_i)` - Asynchronous (Up to 25 MHz)**:
-   - External clock generated by the ESP32 SPI master.
-   - Completely asynchronous to `FCLK_CLK0` and `clk_accel`.
-
-### 4.2 Reset Tree Architecture
-- **Master Reset**: Driven by the PS `FCLK_RESET0_N` signal (active low).
-- **Synchronous Reset Deassertion**: Each clock domain instantiates an explicit reset bridge (`xpm_cdc_async_rst` or equivalent 2-stage flip-flop chain) ensuring reset is asserted asynchronously but deasserted synchronously with the rising edge of that domain's clock.
-- **Peripheral Soft Resets**: The `CONTROL` register of each PL accelerator exposes a `RESET_CORE` bit (Bit 1) enabling software-triggered synchronous resets of the datapath without resetting the AXI-Lite register interface.
-
-### 4.3 Clock Domain Crossing (CDC) Protection
-1. **SPI Input Signals (`spi_sclk_i`, `spi_mosi_i`, `spi_cs_n_i`)**:
-   - External pin transitions pass through two back-to-back registers in the fast sampling domain to prevent metastability propagation.
-   - A digital edge detector identifies falling and rising edges of `spi_sclk_i`.
-2. **Data Streaming FIFO**:
-   - Packets deserialized in the SPI clock domain are written into a dual-clock asynchronous FIFO (`xpm_fifo_async`).
-   - The read side operates in the `clk_accel` domain, providing safe, jitter-tolerant data buffering.
-3. **AXI Interconnect Bridges**:
-   - The Xilinx AXI SmartConnect handles asynchronous clock conversion between the 50 MHz `AXI_GP0` and the 100 MHz `clk_accel` domain automatically with internal handshake synchronizers.
+Para proteção do barramento `M_AXI_GP0`, o firmware consulta o bit 2 (`PCFG_DONE`) do registrador `DEVCFG` (`0xF800700C`) antes de qualquer acesso MMIO à PL, impedindo travamentos de barramento caso a FPGA não esteja programada.
 
 ---
 
-## 5. AXI Interconnect and DMA Subsystem
+## 5. Desacoplamento de Memória por BRAM Dual-Port (ADR-012)
 
-High-throughput data transfers in Scenario 3 rely on the Xilinx AXI Direct Memory Access (AXI DMA, PG021) core.
+Em arquiteturas baseadas em `AXI DMA` por fluxo (`AXI4-Stream`), um compressor de taxa variável pode emitir menos bytes do que o esperado pelo descritor `S2MM`, deixando o canal bloqueado à espera de `TLAST`. Para eliminar essa classe de falha e simplificar a coerência com a cache do Cortex-A9, o sistema adota quatro Block RAMs True Dual-Port de `8 KB` (`2048 B` de janela útil de carga por abertura):
 
-### 5.1 AXI DMA Configuration (Simple DMA Mode)
-- **Mode Selection**: Simple Register Direct Mode (Non-Scatter-Gather).
-  - *Rationale*: Eliminates BRAM descriptor fetching overhead, reduces PL resource usage by ~450 LUTs, and simplifies bare-metal driver maintenance.
-- **MM2S (Memory-Mapped to Stream - Read Channel)**:
-  - Memory-mapped interface: 64-bit AXI4 Full connected to `S_AXI_HP0`.
-  - Stream interface: 32-bit AXI4-Stream (`M_AXIS_MM2S`).
-  - Read burst size: 16 beats (data packing handled inside DMA).
-- **S2MM (Stream to Memory-Mapped - Write Channel)**:
-  - Stream interface: 32-bit AXI4-Stream (`S_AXIS_S2MM`).
-  - Memory-mapped interface: 64-bit AXI4 Full connected to `S_AXI_HP0`.
-  - Write burst size: 16 beats.
+| Instância BRAM | Endereço Base (Porta A) | Capacidade | Produtor / Consumidor |
+| :--- | :---: | :---: | :--- |
+| `bmg_lzss_in` | `0x40000000` | 8 KB | PS escreve carga bruta (Porta A) / `lzss_accel` lê (Porta B) |
+| `bmg_lzss_out` | `0x40002000` | 8 KB | `lzss_accel` escreve fluxo comprimido (Porta B) / PS lê (Porta A) |
+| `bmg_aes_in` | `0x40010000` | 8 KB | PS escreve carga comprimida (Porta A) / `aes_accel` lê (Porta B) |
+| `bmg_aes_out` | `0x40012000` | 8 KB | `aes_accel` escreve texto cifrado (Porta B) / PS lê (Porta A) |
 
-### 5.2 Cache Coherency Management Protocol
-Because the Cortex-A9 uses write-back L1/L2 caches and `AXI_HP0` connects directly to the DDR memory controller without passing through the Snoop Control Unit (SCU), software must enforce explicit cache coherency:
-1. **Prior to Transmit (MM2S)**:
-   ```c
-   Xil_DCacheFlushRange((INTPTR)tx_buffer, buffer_length);
-   ```
-   Flushes modified data from L1/L2 caches out to physical DDR3 so the DMA reads valid data.
-2. **Prior to / After Receive (S2MM)**:
-   ```c
-   Xil_DCacheInvalidateRange((INTPTR)rx_buffer, buffer_length);
-   ```
-   Invalidates cached lines in L1/L2 so the CPU reads fresh data written by the DMA rather than stale cache lines.
-3. **Buffer Alignment**:
-   All DMA buffers must be 32-byte aligned to match the L1 cache line size, preventing cache corruption of adjacent variables:
-   ```c
-   static uint8_t tx_buffer[MAX_BLOCK_SIZE] __attribute__((aligned(32)));
-   static uint8_t rx_buffer[MAX_BLOCK_SIZE] __attribute__((aligned(32)));
-   ```
+Ao término da operação, cada acelerador trava o comprimento exato produzido em `REG_DST_LEN`, permitindo que o driver leia exatamente os bytes válidos sem necessidade de `Xil_DCacheFlushRange` ou descritores DMA.
 
 ---
 
-## 6. Development & Tooling Strategy
+## 6. Estratégia de Construção e Ferramentas
 
-The repository follows a strict script-first, reproducible development methodology across all three software suites.
+O fluxo de compilação e verificação é automatizado por scripts reproduzíveis:
 
-### 6.1 Vivado 2026.1 Batch Automation Flow
-All FPGA development is driven non-interactively using Vivado batch Tcl scripts located in `cora7z/app/hw/scripts/`.
-
-| Script | Purpose |
-|---|---|
-| `create_project.tcl` | Recreates the Vivado project, configures the PS7 preset for Cora Z7-10, instantiates AXI DMA, Clocking Wizard, and accelerator IPs. |
-| `bd.tcl` | Builds the Block Design interconnect graph and exports the top-level VHDL wrapper. |
-| `build.tcl` | Runs synthesis (`synth_1`), implementation (`impl_1`), timing closure validation, and generates the bitstream. |
-| `export_xsa.tcl` | Exports the fixed hardware platform container `cora7z/app/hw/vivado/cora7z_top.xsa` including bitstream. |
-| `reports.tcl` | Dumps timing (`report_timing_summary`), DRC, and utilization reports into `out/vivado_reports/`. |
-
-- **Execution Command**:
-  ```bash
-  source .agents/env.sh
-  cd cora7z/app/hw/vivado
-  vivado -mode batch -notrace -source ../scripts/build.tcl
-  ```
-
-### 6.2 Vitis 2026.1 Unified Python / CMake Flow
-Vitis 2026.1 replaces the legacy XSCT tool with a modern, unified Python client interface:
-- **Automation Script**: `cora7z/app/sw/scripts/build_sw.py`
-  - Creates the standalone platform component from `cora7z_top.xsa`.
-  - Configures the board support package (BSP) with standard drivers (`xil_io`, `xaxidma`).
-  - Creates and builds the bare-metal C application targeting `ps7_cortexa9_0`.
-- **Compiler Rules**:
-  - GCC for ARM (`arm-none-eabi-gcc`).
-  - Strict compilation flags: `-Wall -Wextra -Werror -O2 -std=c11`.
-  - Zero dynamic memory allocation (`malloc`/`free` strictly forbidden).
-- **Execution Command**:
-  ```bash
-  source .agents/env.sh
-  vitis -s cora7z/app/sw/scripts/build_sw.py
-  ```
-
-### 6.3 Synthetic Telemetry Generation & ESP-IDF Ingestion Setup (ESP32)
-The data generation and ingestion pipeline combines a host-side Python generator with an ESP32 hardware bridge:
-- **Python Synthetic Telemetry Generator (Active WIP):**
-  - Synthesizes realistic, time-series telemetry streams modeling physical sensor records (simulated temperature, 3-axis vibration, supply voltage, status bitmasks, and monotonic timestamps).
-  - Configures data entropy and repetition profiles to systematically challenge both compression (high-redundancy runs for RLE/LZ4) and encryption (uniform entropy for AES-CTR/ChaCha20).
-  - Emits binary frames formatted per `spi_frame.h` (64 B, 256 B, 512 B, 1024 B payloads with 32-bit alignment padding, CRC-16 CCITT, and EOF delimiter `0x5A`).
-- **ESP-IDF Hardware Injector (`esp32/`):**
-  - Toolchain: ESP-IDF v6.1 targeting ESP32-WROOM.
-  - SPI Driver: `SPI3_HOST` (VSPI) with hardware DMA enabled (`SPI_DMA_CH_AUTO`).
-  - Transmission clock configured at 2.0 MHz bring-up, scalable up to 25.0 MHz (Mode 0: CPOL=0, CPHA=0).
-  - Streams preloaded or generated synthetic frames across physical flying leads to the Cora Z7 Header J7.
-
----
-
-## 7. Deliverable Verification Matrix
-
-The architectural artifacts defined in this document directly fulfill the requirements of Phase 1:
-
-| Architectural Requirement | Verification Mechanism | Status / Target |
-|---|---|---|
-| Complete Top-Level Block Diagram | Mermaid diagram in Section 2 | Verified in Document |
-| Three Execution Scenarios Defined | Sequence diagram & analysis in Section 3 | Verified in Document |
-| Clock & CDC Strategy Specified | Dual-clock FIFO + synchronizer schema in Section 4 | Verified in Document |
-| AXI DMA Architecture Finalized | Simple Mode + Cache Coherency protocol in Section 5 | Verified in Document |
-| Hardware Register Map Locked | Cross-checked with `INTERFACES.md` | `address-map-check.py` PASS |
-| Scripted Tooling Defined | Vivado Tcl, Vitis Python, ESP-IDF in Section 6 | Aligned with Skills |
+- **Simulação RTL (VUnit + GHDL):** `make -C cora7z/app/hw test` executa os 12 testbenches autoverificáveis de `lzss_accel` e `aes_accel`.
+- **Síntese e Bitstream (Vivado 2026.1):** `bash cora7z/app/hw/scripts/run_vivado.sh cora7z/app/hw/scripts/build_bitstream.tcl` gera o container de hardware `cora7z/app/hw/vivado/cora7z_top.xsa` com relatórios pós-implementação.
+- **Firmware Bare-Metal (Vitis 2026.1):** `vitis -s cora7z/app/sw/scripts/build_sw.py` compila a aplicação C11 (`-Wall -Wextra -Werror -O2 -std=c11`, sem alocação dinâmica) em `cora7z_firmware.elf`.
+- **Injetor ESP32 (ESP-IDF v6.1):** `idf.py build` executa `esp32/scripts/generate_telemetry.py` para gerar `telemetry_dataset.{h,c}` e compila o firmware VSPI Master para o ESP32-WROOM.

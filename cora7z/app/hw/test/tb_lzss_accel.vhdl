@@ -1,18 +1,18 @@
 --------------------------------------------------------------------------------
--- Project: High-Performance PS/PL Acceleration on Zynq-7010
--- File:    tb_lzss_accel.vhdl
--- Entity:  tb_lzss_accel
--- Author:  Antigravity AI / Luis H. R. M. C.
--- Standard: VHDL-2008 (IEEE 1076-2008)
+-- Projeto: Aceleracao PS/PL de Alto Desempenho no Zynq-7010
+-- Arquivo: tb_lzss_accel.vhdl
+-- Entidade: tb_lzss_accel
+-- Autor:   Antigravity AI / Luis H. R. M. C.
+-- Padrao:  VHDL-2008 (IEEE 1076-2008)
 --
--- Description:
---   Self-checking VUnit testbench for lzss_accel.vhdl (Dual-Port BRAM interface).
---   Validates:
---     1. AXI4-Lite CSR register read/write access.
---     2. Sliding-window match search and token emission over BRAM.
---     3. Repetitive payload compression ratio validation (DST_LEN < SRC_LEN).
---     4. Hardware cycle counter telemetry and DONE latching.
---     5. Synchronous soft reset via CONTROL register.
+-- Descricao:
+--   Testbench autoverificavel em VUnit para lzss_accel.vhdl (interface BRAM
+--   Dual-Port). Valida:
+--     1. Leitura e escrita nos registradores CSR via AXI4-Lite.
+--     2. Busca em janela deslizante e emissao de tokens sobre BRAM.
+--     3. Vetores exatos por bit ADR-020 de 1024 B (Quiescent, Dynamic, Chaotic).
+--     4. Telemetria do contador de ciclos de hardware e sinalizacao DONE.
+--     5. Reset sincrono por software via registrador CONTROL.
 --------------------------------------------------------------------------------
 
 library vunit_lib;
@@ -31,15 +31,15 @@ end entity tb_lzss_accel;
 
 architecture tb of tb_lzss_accel is
 
-  constant c_clk_period : time := 10 ns; -- 100 MHz clock
+  constant c_clk_period : time := 10 ns; -- Clock de 100 MHz
 
-  -- Global Clock & Reset
+  -- Clock e reset globais
   signal aclk    : std_logic := '0';
   signal aresetn : std_logic := '0';
   signal irq_s   : std_logic;
   signal busy_s  : std_logic;
 
-  -- AXI4-Lite Signals
+  -- Sinais do barramento AXI4-Lite
   signal s_axi_awaddr  : std_logic_vector(11 downto 0) := (others => '0');
   signal s_axi_awvalid : std_logic := '0';
   signal s_axi_awready : std_logic;
@@ -72,14 +72,14 @@ architecture tb of tb_lzss_accel is
   signal bram_out_din  : std_logic_vector(31 downto 0);
   signal bram_out_dout : std_logic_vector(31 downto 0) := (others => '0');
 
-  -- Behavioral BRAM Arrays (2 KB = 512 x 32-bit words)
+  -- Modelos comportamentais das BRAMs (2 KB = 512 palavras de 32 bits)
   type ram_t is array (0 to 511) of std_logic_vector(31 downto 0);
   signal ram_in_mem  : ram_t := (others => (others => '0'));
   signal ram_out_mem : ram_t := (others => (others => '0'));
 
 begin
 
-  -- 100 MHz Clock Generator
+  -- Gerador de clock de 100 MHz
   p_clk : process
   begin
     while true loop
@@ -90,7 +90,7 @@ begin
     end loop;
   end process p_clk;
 
-  -- Behavioral True Dual-Port BRAM Models
+  -- Modelos comportamentais de BRAM True Dual-Port com latencia sincrona de 1 ciclo
   p_bram_models : process(aclk)
     variable v_idx_in  : integer;
     variable v_idx_out : integer;
